@@ -10,22 +10,32 @@ classes read the following columns:
 
 | Column        | Type / units          | Notes                                                    |
 |---------------|-----------------------|----------------------------------------------------------|
-| `t`           | datetime              | Homogeneous 5-minute grid; **must** be `pd.to_datetime`. Drives `tsteps` and the time-of-day. |
-| `glucose`     | float, mg/dL          | CGM. `NaN` allowed — missing samples are excluded from the fit. |
-| `cho`         | float, g              | Ingested carbs. `0` when no meal. |
-| `bolus`       | float, U              | Bolus insulin. `0` when no bolus. |
-| `basal`       | float, U/min          | Basal insulin rate (per row). Its mean defines `u2ss`. |
-| `bolus_label` | str                   | Label of each bolus event (empty string is fine if unused). |
-| `cho_label`   | str                   | Meal type: `B`/`L`/`D`/`S`/`H` (breakfast/lunch/dinner/snack/hypo-treatment). |
+| `t`           | datetime              | Homogeneous 5-minute grid with **no missing rows**; **must** be `pd.to_datetime`. Drives `tsteps` and the time-of-day. |
+| `glucose`     | float, mg/dL          | CGM. `NaN` allowed — missing samples are excluded from the fit. The first non-missing value seeds the initial glucose on a cold start. |
+| `cho`         | float, g/min          | Carbohydrate **rate**, held over the row's 5 minutes (a 50 g meal is `10` in one row). `0` when no meal. |
+| `bolus`       | float, U/min          | Bolus insulin **rate**, held over the row's 5 minutes (a 5 U bolus is `1` in one row). `0` when no bolus. |
+| `basal`       | float, U/min          | Basal insulin rate, held over the row. Its mean defines `u2ss`. |
+| `bolus_label` | str                   | Label of each bolus event. Read only on rows with a non-zero `bolus`, so it is required whenever boluses are present. |
+| `cho_label`   | str                   | Meal type: `B`/`L`/`D`/`S`/`H` (breakfast/lunch/dinner/snack/hypo-treatment). Read only on rows with a non-zero `cho`. |
 
-Any other columns are ignored.
+Any other columns are ignored. The grid length comes from the first and last `t`,
+but each row is placed on it by its **position**, so missing rows misalign the
+inputs or make the data class fail. Keep a row for every 5 minutes, with `NaN`
+glucose where the CGM is missing and the actual inputs.
+
+The data classes convert the inputs to model units by multiplying `cho`, `bolus`
+and `basal` by `1000 / body_weight` (mg/kg/min and mU/kg/min); `u2ss` is
+`mean(basal) * 1000 / body_weight`. Pass the patient's weight in kg as
+`body_weight` (default `100`).
 
 **Label handling depends on the blueprint:**
 
-- **[Single meal](blueprints/single_meal.md)** — `cho_label` is ignored; all carbs
-  are treated as a single meal.
+- **[Single meal](blueprints/single_meal.md)** — `cho_label` is not read; all carbs
+  are treated as a single meal. `SingleMealT1DData` also looks rows up by index
+  label, so pass a 0-based `RangeIndex` (`df.reset_index(drop=True)`).
 - **[Multi meal](blueprints/multi_meal.md)** — `cho_label` routes each meal into
-  its `meal_B`/`meal_L`/`meal_D`/`meal_S`/`meal_H` channel.
+  its `meal_B`/`meal_L`/`meal_D`/`meal_S`/`meal_H` channel. Meals with any other
+  label are silently dropped.
 - **[Multi meal extended](blueprints/multi_meal_extended.md)** — additionally
   routes the second-occurrence labels `B2`/`L2`/`S2`.
 
@@ -46,10 +56,12 @@ considerations.
 ### Starting point
 
 The twinning procedure does **not** estimate the model's initial conditions.
-Instead, ReplayBG assumes all state variables start at **steady state**. That
-assumption is valid only when the actions of exogenous insulin and carbohydrate
-intake are "exhausted" — i.e. when the starting point is reasonably distant from
-the last meal and insulin bolus, e.g. **~4 hours**.
+Instead, the insulin and meal state variables start at **steady state** (basal
+insulin, empty gut, no extra insulin action), and only plasma and interstitial
+glucose are seeded with the first observed CGM value. That assumption is valid
+only when the actions of exogenous insulin and carbohydrate intake are
+"exhausted" — i.e. when the starting point is reasonably distant from the last
+meal and insulin bolus, e.g. **~4 hours**.
 
 Pick a starting point that is sufficiently far from the last recorded input so
 "the data start from steady state" holds.
@@ -79,7 +91,8 @@ actual underlying physiology.
 
 When [replaying](replay.md) rather than twinning, some of the above relaxes:
 
-- `glucose` is ignored (replay predicts it; it is not fitted).
+- `glucose` is not fitted (replay predicts it); only its first non-missing value
+  is used, to seed the initial glucose.
 - Meal and insulin inputs can be **generated online** by [callbacks](replay.md#callbacks)
   rather than read from the data — e.g. a bolus calculator, a hypo-treatment
   policy, or a full control algorithm. In that case the corresponding columns are

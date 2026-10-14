@@ -44,6 +44,8 @@ EXAMPLE_DIR = Path(__file__).resolve().parents[1] / "example"
 #
 # Regenerated after switching Gamma's _gammaln from a Lanczos approximation to
 # math.lgamma and tightening _log_prior's truncation bounds.
+# GOLDEN_X[4] regenerated for the top-n polish (n_polish=8, 2.0.0b3): with
+# four starts several are now polished, reaching a better optimum.
 GOLDEN_X = {
     1: np.array([
         118.88049131108353, 0.024034466124964418, 0.11039972937476894,
@@ -52,10 +54,9 @@ GOLDEN_X = {
         1.0,
     ]),
     4: np.array([
-        118.86372577455545, 0.02405048793975244, 0.11039945921504166,
-        0.8558970588663514, 0.010646755386259352, 0.011885746729974006,
-        0.02941612158758953, 0.0006882123639383544, 0.4999999999946443,
-        1.0,
+        118.41800783544421, 0.019162254483952885, 0.10970865547534794,
+        0.8621769524115743, 0.012142963260082023, 0.012500104567594539,
+        0.1304784521102863, 0.0006377990534965228, 0.01594692486567454, 1.0,
     ]),
 }
 

@@ -25,8 +25,8 @@ from multiprocessing import freeze_support
 import pandas as pd
 import matplotlib.pyplot as plt
 
-# Make the repo-root modules (replaybg, model, data, utils, ...) importable when
-# this script is run directly, regardless of the current working directory.
+# Make the repo root importable when this script is run directly, regardless
+# of the current working directory.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from py_replay_bg import ReplayBG
@@ -51,8 +51,8 @@ if __name__ == '__main__':
     # columns:
     #   t            timestamp (datetime)          — 5-minute grid
     #   glucose      CGM, mg/dL                    — may contain NaN
-    #   cho          ingested carbs, g             — 0 when no meal
-    #   bolus        bolus insulin, U              — 0 when no bolus
+    #   cho          carb intake rate, g/min       — over the 5-min row; 0 when no meal
+    #   bolus        bolus rate, U/min             — over the 5-min row; 0 when no bolus
     #   basal        basal insulin, U/min          — per-row rate
     #   bolus_label  label of each bolus event
     #   cho_label    meal type: 'B','L','D','S','H'
@@ -75,10 +75,9 @@ if __name__ == '__main__':
     # observations the model/twinner consume (u2ss, tsteps, ...).
     rbg_data = MultiMealT1DData(data=df, environment=rbg.environment)
 
-    # The multi-meal model needs to know the time of day of the first sample
-    # (minutes past midnight) so its time-of-day insulin sensitivity lines up.
-    t_start = int((df["t"].iloc[0] - df["t"].iloc[0].normalize()).total_seconds() / 60)
-    model = MultiMealT1DModel(u2ss=rbg_data.u2ss, tsteps=rbg_data.tsteps, t_start=t_start)
+    # The multi-meal model takes the time of day of the first sample (minutes past
+    # midnight), which the data object exposes as rbg_data.t_start.
+    model = MultiMealT1DModel(u2ss=rbg_data.u2ss, tsteps=rbg_data.tsteps, t_start=rbg_data.t_start)
 
     # ------------------------------------------------------------------
     # 2. STEP 1 — Twin: fit the model to the data (create the digital twin)
@@ -110,8 +109,8 @@ if __name__ == '__main__':
     }
 
     # Correlations between parameters can be encoded as a Gaussian-copula prior.
-    # Here insulin sensitivity is negatively correlated with the insulin-action
-    # rate p2.
+    # Here the time-of-day insulin sensitivities are positively correlated with
+    # each other and negatively correlated with the basal glucose Gb.
     correlations = {('SI_B', 'SI_D'): .53,
                     ('SI_B', 'SI_L'): .46,
                     ('SI_L', 'SI_D'): .46,

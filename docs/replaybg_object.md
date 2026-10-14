@@ -4,7 +4,7 @@ The `ReplayBG` object is the core entry point of the framework. You create it
 once, then use its two methods — `twin()` and `replay()` — for the whole workflow.
 
 ```python
-from replaybg import ReplayBG
+from py_replay_bg import ReplayBG
 
 ReplayBG(ts: int = 1, seed: int = 1, plot_mode: bool = True, verbose: bool = True)
 ```
@@ -13,12 +13,21 @@ ReplayBG(ts: int = 1, seed: int = 1, plot_mode: bool = True, verbose: bool = Tru
 
 - **`ts`** *(int, default `1`)* — the integration time step in minutes. Models
   integrate at this resolution.
-- **`seed`** *(int, default `1`)* — the random seed, for reproducibility (used,
-  e.g., when sampling the CGM sensor error during replay).
-- **`plot_mode`** *(bool, default `True`)* — whether ReplayBG should show plots of
-  the results.
-- **`verbose`** *(bool, default `True`)* — verbosity of ReplayBG (twinning prints
-  a run header, a convergence summary and the best-fit parameters).
+- **`seed`** *(int, default `1`)* — the random seed used to seed the CGM sensor
+  error realization during `replay()` (except with `continue_sensor=True`, which
+  keeps the realization of the sensor carried in from the previous run).
+  Twinning does not use it: it is deterministic on its own (start `i` is sampled
+  with seed `i`).
+- **`plot_mode`** *(bool, default `True`)* — stored on the environment but
+  currently not used: `twin()` and `replay()` never plot; plots are produced
+  explicitly with the [plotting utilities](plotting.md).
+- **`verbose`** *(bool, default `True`)* — verbosity of ReplayBG. Twinning shows
+  progress bars for the starts and the polish, and prints a run header (starts,
+  mode, polish setting, parameters, correlations), a convergence summary (elapsed
+  time, failed starts, the min/median/max objective of the raw starts, the
+  best/worst objective after polishing, and the final objective with the raw
+  start it was polished from) and the best-fit parameters, flagging those at a
+  bound.
 
 These are stored on an [`Environment`](api/environment.md) object exposed as
 `rbg.environment`, which is passed to the data classes:
@@ -46,6 +55,7 @@ rbg.twin(
     unknown_parameters_prior: dict = None,
     correlations: dict = None,
     n_starts: int = 64,
+    n_polish: int = 8,
     parallelize: bool = False,
     n_jobs: int | None = None,
     log_history: bool = False,
@@ -61,18 +71,21 @@ rbg.twin(
 | `unknown_parameters_prior` | Dict defining which parameters to estimate and their priors/bounds. See [Twinning](twinning.md#the-unknown_parameters_prior-dict). |
 | `correlations` | Optional pairwise prior correlations `{(name_a, name_b): rho}` (Gaussian copula). `None` ⇒ independent. |
 | `n_starts` | Number of multi-start optimisations (default `64`). |
-| `parallelize` | Whether to run the multi-start optimisation in parallel (multiprocessing). |
-| `n_jobs` | Number of parallel jobs; `None` ⇒ all CPUs. |
+| `n_polish` | Number of best distinct starts refined with a tight-tolerance polish; the best polished result is kept (default `8`). Parallelised over `n_jobs` when `parallelize=True`. |
+| `parallelize` | Whether to run the multi-start optimisation and the polish in parallel (multiprocessing; default `False`). Requires the `if __name__ == '__main__':` guard. |
+| `n_jobs` | Number of parallel jobs; `None` or `-1` ⇒ all CPUs (default `None`). |
 | `log_history` | Whether to record the optimisation history (for [`plot_twinning_history`](plotting.md)). |
 | `path` | Directory to pickle the results into; `None` ⇒ not saved. See [Saving Results](saving_results.md). |
-| `save_name` | File name for the saved pickle; defaults to `twin_YYYY_mm_dd.pkl`. |
+| `save_name` | Base file name: the pickle is written to `<path>/twin_<save_name>.pkl` (`twin_YYYY_mm_dd.pkl` when `None`). |
 
 **Returns** a dict with keys:
 
 - `theta` — the estimated parameters as a `{name: value}` mapping (this is the
   digital twin),
 - `correlations` — the prior correlations used (or `None`),
-- `history` — the optimisation history when `log_history=True`, else `None`.
+- `history` — when `log_history=True`, a dict of per-evaluation lists with keys
+  `theta`, `log_prior`, `log_likelihood` and `log_posterior` (multi-start and
+  polish evaluations), else `None`.
 
 ## `replay()`
 
@@ -85,6 +98,7 @@ rbg.replay(
     model: object = None,
     callbacks: list | None = None,
     sensor: object = None,
+    continue_sensor: bool = False,
     path: str | None = None,
     save_name: str | None = None,
 ) -> dict
@@ -96,8 +110,9 @@ rbg.replay(
 | `model` | The model instance, rebuilt with the estimated `theta0`. |
 | `callbacks` | List of [`ReplayCallback`](replay.md#callbacks) control policies invoked before each step. |
 | `sensor` | Optional [`Sensor`](cgm_model.md) producing a noisy, sub-sampled measurement exposed to callbacks as `ctx.measurement`. |
+| `continue_sensor` | If `True`, keep the sensor carried in from a previous replay (same error realization, noise memory and age) instead of reseeding and reconnecting it. See [Sharing a sensor across replay runs](cgm_model.md#sharing-a-sensor-across-replay-runs). |
 | `path` | Directory to pickle the results into; `None` ⇒ not saved. |
-| `save_name` | File name for the saved pickle; defaults to `replay_YYYY_mm_dd.pkl`. |
+| `save_name` | Base file name: the pickle is written to `<path>/replay_<save_name>.pkl` (`replay_YYYY_mm_dd.pkl` when `None`). |
 
 **Returns** a dict with keys:
 

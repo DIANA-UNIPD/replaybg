@@ -21,9 +21,9 @@ def _simulate(model, rbg_data, theta: dict | None = None) -> np.ndarray:
     """Simulates the model forward over ``rbg_data`` and returns its output.
 
     Runs the same ``reset``/``step``/``output`` pass the twinner uses for the
-    likelihood: when ``theta`` is given the model is reset with it first,
-    otherwise it is simulated in its current state (e.g. already constructed with
-    ``theta0``). The model is left holding the final state, so callers that need
+    likelihood: the model is reset with ``theta`` when given, otherwise with its
+    own ``theta0``, re-seeded in both cases from the first observed glucose and
+    the t=0 input row. The model is left holding the final state, so callers that need
     the carry-over conditions can read them off with ``get_final_x0`` afterwards.
 
     Parameters
@@ -108,12 +108,12 @@ def plot_twinning(
         ``yts``, ``y`` and ``y_idxs``.
     model : object
         A model instance implementing the model interface contract
-        (``reset(theta_dict)``, ``step(u, t)``, ``output(t)``).
+        (``reset(theta0, g0, u0)``, ``step(u, t)``, ``output(t)``).
     theta : dict or None, optional, default : None
         The estimated parameters as returned in ``twin()['theta']``. When given,
         the model is reset with them before simulating. When ``None``, the model
-        is simulated in its current state (e.g. already constructed with
-        ``theta0``).
+        is reset with its own ``theta0`` (e.g. already constructed with the
+        estimated parameters).
     thresholds : list of float or None, optional, default : None
         Optional reference levels drawn as dashed horizontal lines on the fit
         subplot. Two or more levels also shade the span between the outermost.
@@ -229,7 +229,7 @@ def plot_twinning_intervals(
         ``rbg_data`` (the day's prepared data), ``model`` (a model instance) and
         optional ``theta`` (the day's estimated parameters). When ``theta`` is
         given the model is reset with it before simulating; otherwise the model
-        is simulated in its current state.
+        is reset with its own ``theta0``.
     thresholds : list of float or None, optional, default : None
         Optional reference levels drawn as dashed horizontal lines on the fit
         subplot. Two or more levels also shade the span between the outermost.

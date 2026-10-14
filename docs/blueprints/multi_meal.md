@@ -7,20 +7,24 @@ meals and a time-of-day insulin sensitivity. It is the most common choice.
 ## Usage
 
 ```python
-from data.multi_meal_t1d_data import MultiMealT1DData
-from model.multi_meal_t1d import MultiMealT1DModel
+from py_replay_bg.data.multi_meal_t1d_data import MultiMealT1DData
+from py_replay_bg.model.multi_meal_t1d import MultiMealT1DModel
 
 rbg_data = MultiMealT1DData(data=df, environment=rbg.environment)
 
-# The model needs the minute-of-day of the first sample so the time-of-day
-# insulin sensitivity lines up.
-t_start = int((df["t"].iloc[0] - df["t"].iloc[0].normalize()).total_seconds() / 60)
-model = MultiMealT1DModel(u2ss=rbg_data.u2ss, tsteps=rbg_data.tsteps, t_start=t_start)
+# rbg_data.t_start is the minute-of-day of the first sample.
+model = MultiMealT1DModel(u2ss=rbg_data.u2ss, tsteps=rbg_data.tsteps,
+                          t_start=rbg_data.t_start)
 ```
 
 The data class routes each meal by its `cho_label` into a dedicated channel. Its
 input channels (`data_to_input`) are: `meal_B`, `meal_L`, `meal_D`, `meal_S`,
 `meal_H`, `bolus`, `basal`, `t_hour`, `forcing_ip`, `forcing_ra`.
+
+!!! warning "Unknown meal labels are dropped"
+    A meal whose `cho_label` is not one of `B`, `L`, `D`, `S`, `H` (including an
+    empty or missing label) is silently left out of every meal channel, so it
+    never reaches the model.
 
 ## Structure
 
@@ -47,8 +51,9 @@ $$
 
 where the suffix $M \in \{B, L, D, S, H\}$ denotes the meal type (breakfast, lunch,
 dinner, snack, hypo-treatment). Each meal type has its own absorption rate
-$k_{abs_M}$ and delay $\beta_M$ (with $\beta_H = 0$, since hypo-treatments are
-fast-absorbing).
+$k_{abs_M}$. Breakfast, lunch, dinner and snack also have their own delay
+$\beta_M$; hypo-treatments have no delay parameter (no `beta_H`) and enter the
+stomach immediately.
 
 ### Time-of-day insulin sensitivity
 
@@ -57,24 +62,35 @@ intraday variability:
 
 $$
 SI(t) = \begin{cases}
-   SI_B & \text{if } 4\text{ AM} \le t < 11\text{ AM} \\
-   SI_L & \text{if } 11\text{ AM} \le t < 5\text{ PM} \\
-   SI_D & \text{if } t < 4\text{ AM } \text{ or } t \ge 5\text{ PM}
+   SI_B & \text{if } 04{:}00 \le t < 11{:}00 \\
+   SI_L & \text{if } 11{:}00 \le t < 17{:}00 \\
+   SI_D & \text{otherwise}
 \end{cases}
 $$
 
-This is why the model needs `t_start` (the minute-of-day of the first sample) — it
-selects the right sensitivity for each step.
+The model reads the hour of each step from the `t_hour` input channel (the hour of
+the corresponding data timestamp), and $X$ follows
+$\dot{X}(t) = -p_2 [X(t) - \frac{SI(t)}{V_I}(I_p(t)-I_{pb})]$.
+
+`t_start` (the minute-of-day of the first sample, available as
+`rbg_data.t_start`) does **not** select the per-step sensitivity. It matters when
+[chaining segments](../twinning.md#twinning-multi-day-intervals): it decides which
+sensitivity rescales the carried-over insulin action `X0`, and which one
+`get_theta()` reports as `SI_last` for the next segment.
 
 ### Parameter vector
 
-The set of unknown parameters estimated by [twinning](../twinning.md) is:
+A typical set of parameters estimated by [twinning](../twinning.md) (the one in
+[Getting Started](../getting_started.md#step-1-create-the-digital-twin-twin)) is:
 
-$$\boldsymbol{\theta}_{phy} = [\{k_{abs_M}, \beta_M\}_{M\in\{B,L,D,S,H\}}, k_{empt}, k_{a2}, k_{d}, G_b, S_G, SI_B, SI_L, SI_D]^T$$
+$$\boldsymbol{\theta}_{phy} = [\{k_{abs_M}, \beta_M\}_{M\in\{B,L,D,S\}}, k_{empt}, k_{a2}, k_{d}, f, p_2, G_b, S_G, SI_B, SI_L, SI_D]^T$$
 
 So relative to single-meal, the sensitivity `SI` is replaced by `SI_B`, `SI_L`,
 `SI_D`, and absorption/delay become per-meal (`kabs_B`, `kabs_L`, `kabs_D`,
-`kabs_S`, `kabs_H`; `beta_B`, `beta_L`, `beta_D`, `beta_S`).
+`kabs_S`, `kabs_H`; `beta_B`, `beta_L`, `beta_D`, `beta_S`). The remaining
+parameters and their defaults are those of the
+[single-meal blueprint](single_meal.md#parameter-vector); every `SI_*` defaults to
+10.35e-4 / `VG`, every `kabs_*` to 0.012 and every `beta_*` to 0.
 
 !!! tip "Parameters for events that are not in your data"
     If your data has no lunch event, `kabs_L` and `beta_L` simply cannot be
@@ -89,7 +105,8 @@ $\{k_{abs_M}, \beta_M\}$) and a one-day insulin-sensitivity profile. To go beyon
 single day, chain multiple daily twins — see
 [Twinning multi-day intervals](../twinning.md#twinning-multi-day-intervals).
 
-As with single-meal, the model starts from **steady state**, so pick a starting
+As with single-meal, a cold start puts the insulin and meal compartments at
+steady state (only glucose is seeded from the first CGM value), so pick a starting
 point far from the last recorded insulin/meal input. See
 [Choosing Data for Twinning](../data_requirements.md).
 
@@ -97,5 +114,6 @@ point far from the last recorded insulin/meal input. See
 
 A complete multi-meal twinning example lives in
 [`example/twin_multi_meal.py`](https://github.com/DIANA-UNIPD/replaybg/blob/main/example/twin_multi_meal.py).
-The `unknown_parameters_prior` used there is exactly the one shown in
-[Getting Started](../getting_started.md#step-1-create-the-digital-twin-twin).
+Its `unknown_parameters_prior` and `correlations` are the ones shown in
+[Getting Started](../getting_started.md#step-1-create-the-digital-twin-twin),
+except that the `kd` entry is commented out (so `kd` keeps its default).

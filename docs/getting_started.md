@@ -8,21 +8,34 @@ script.
 
 ## Installation
 
-ReplayBG is not published on PyPI — run it from a clone. It requires
-**Python ≥ 3.12** and uses [`uv`](https://docs.astral.sh/uv/) for dependency
-management.
+ReplayBG requires **Python ≥ 3.12** and is published on PyPI as `py-replay-bg`.
+A plain `pip install py-replay-bg` installs the stable **1.x** line; ReplayBG 2.0 is
+a beta pre-release, so opt into it explicitly with `--pre`:
+
+```bash
+pip install --pre py-replay-bg
+# or pin an exact pre-release:
+pip install "py-replay-bg==2.0.0b3"
+```
+
+Once `2.0.0` final ships it becomes the default; pin `py-replay-bg<2` to stay on
+1.x after that.
+
+The public API is imported as `py_replay_bg` (e.g. `from py_replay_bg import
+ReplayBG`, `from py_replay_bg.model.multi_meal_t1d import MultiMealT1DModel`).
+
+### From source (development)
+
+The 2.x line uses [`uv`](https://docs.astral.sh/uv/) for dependency management:
 
 ```bash
 git clone https://github.com/DIANA-UNIPD/replaybg
 cd replaybg
-uv sync
+uv sync                 # installs the package (editable) + dev tools
+uv sync --group docs    # add the docs toolchain when building the site
 ```
 
-Modules live at the repository root and are imported directly (`from replaybg
-import ReplayBG`, `from model.multi_meal_t1d import MultiMealT1DModel`, …), so run
-your scripts and the tests **from the repo root**.
-
-You can run the complete get-started tour with:
+From a clone you can run the complete get-started tour with:
 
 ```bash
 uv run python example/get_started.py
@@ -37,8 +50,8 @@ following columns:
 |---------------|-----------------------|----------------------------------------------------------|
 | `t`           | datetime              | 5-minute grid; **must** be converted with `pd.to_datetime` |
 | `glucose`     | float, mg/dL          | CGM; `NaN` allowed                                        |
-| `cho`         | float, g              | ingested carbs; `0` when no meal                         |
-| `bolus`       | float, U              | bolus insulin; `0` when no bolus                         |
+| `cho`         | float, g/min          | carb intake rate over the 5-min row (a row of `x` ⇒ `5x` g); `0` when no meal |
+| `bolus`       | float, U/min          | bolus rate over the 5-min row (a row of `x` ⇒ `5x` U); `0` when no bolus |
 | `basal`       | float, U/min          | basal insulin rate (per row)                             |
 | `bolus_label` | str                   | label of each bolus event                                |
 | `cho_label`   | str                   | meal type: `B`/`L`/`D`/`S`/`H` (breakfast/lunch/dinner/snack/hypo-treatment) |
@@ -50,14 +63,18 @@ following columns:
 
 ```python
 import pandas as pd
-from replaybg import ReplayBG
-from data.multi_meal_t1d_data import MultiMealT1DData
-from model.multi_meal_t1d import MultiMealT1DModel
-from distributions import Normal, Gamma, LogNormal, Uniform
-from utils.numba_dicts import to_typed_f64_dict
+from py_replay_bg import ReplayBG
+from py_replay_bg.data.multi_meal_t1d_data import MultiMealT1DData
+from py_replay_bg.model.multi_meal_t1d import MultiMealT1DModel
+from py_replay_bg.distributions import Normal, Gamma, LogNormal, Uniform
+from py_replay_bg.utils.numba_dicts import to_typed_f64_dict
 
-df = pd.read_parquet("example/data_day_1_2.parquet")
+df = pd.read_parquet("example/data_day_1.parquet")
 df['t'] = pd.to_datetime(df['t'])          # the 't' column MUST be datetime
+
+# This synthetic trace is missing its first breakfast; add it back.
+df.loc[10, 'cho'] = 10
+df.loc[10, 'cho_label'] = 'B'
 ```
 
 ## Step 0: the `ReplayBG` object, data and model
@@ -71,10 +88,9 @@ multi-meal blueprint.
 rbg = ReplayBG()
 rbg_data = MultiMealT1DData(data=df, environment=rbg.environment)
 
-# The multi-meal model needs the time of day of the first sample (minutes past
-# midnight) so its time-of-day insulin sensitivity lines up.
-t_start = int((df["t"].iloc[0] - df["t"].iloc[0].normalize()).total_seconds() / 60)
-model = MultiMealT1DModel(u2ss=rbg_data.u2ss, tsteps=rbg_data.tsteps, t_start=t_start)
+# The multi-meal model takes the time of day of the first sample (minutes past
+# midnight), which the data object exposes as rbg_data.t_start.
+model = MultiMealT1DModel(u2ss=rbg_data.u2ss, tsteps=rbg_data.tsteps, t_start=rbg_data.t_start)
 ```
 
 !!! note
@@ -111,7 +127,8 @@ unknown_parameters_prior = {
 }
 
 # Optional: encode prior correlations between parameters (Gaussian copula).
-correlations = {('SI_B', 'p2'): -.5, ('SI_L', 'p2'): -.5, ('SI_D', 'p2'): -.5}
+correlations = {('SI_B', 'SI_D'): .53, ('SI_B', 'SI_L'): .46, ('SI_L', 'SI_D'): .46,
+                ('Gb', 'SI_B'): -.35, ('Gb', 'SI_L'): -.30, ('Gb', 'SI_D'): -.44}
 
 result = rbg.twin(rbg_data=rbg_data, model=model,
                   unknown_parameters_prior=unknown_parameters_prior,
@@ -164,7 +181,7 @@ Compare the two scenarios with the [AGATA](analyzing_results.md) glycemic metric
 (with 30% less insulin, expect higher glucose / more time above range):
 
 ```python
-from utils.agata_analysis import analyze_replay
+from py_replay_bg.utils.agata_analysis import analyze_replay
 analyze_replay(baseline, ts=5, verbose=True)
 analyze_replay(whatif, ts=5, verbose=True)
 ```
@@ -172,13 +189,14 @@ analyze_replay(whatif, ts=5, verbose=True)
 And plot the fit and the replays (see [Plotting Utilities](plotting.md)):
 
 ```python
-from utils.plot_twinning import plot_twinning
-from utils.plot_replay import plot_replay
+from py_replay_bg.utils.plot_twinning import plot_twinning
+from py_replay_bg.utils.plot_replay import plot_replay
 
 # Hide the internal 't_hour' channel from the input panels.
 mask_inputs = [i for i, name in rbg_data.data_to_input.items() if name == 't_hour']
 
-plot_twinning(rbg_data, model, theta=theta, thresholds=[70, 180], mask_inputs=mask_inputs)
+plot_twinning(rbg_data, model, theta=theta, input_groups=[[0, 1, 2, 3, 4], [5], [6]],
+              thresholds=[70, 180], mask_inputs=mask_inputs)
 plot_replay(baseline, thresholds=[70, 180], mask_inputs=mask_inputs)
 plot_replay(whatif, thresholds=[70, 180], mask_inputs=mask_inputs)
 ```

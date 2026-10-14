@@ -71,6 +71,13 @@ install step.
   `data_two_day_extended` trace (~29 h, 349 samples) so the second-day B2/S2
   meals exercise those channels (there is no L2 meal, so `kabs_L2`/`beta_L2`
   stay unconstrained). Heaviest test; `slow`.
+- `test_sensors.py` — the CGM sensors and their use in `replay()`: default
+  10-day lifetime, `Sensor.age` / `add_offset` / `connect_new`, that
+  `Vettoretti19CGM.measure` uses the age it is given without re-adding
+  `t_offset`, the age-in-days conversion (incl. `environment.ts != 1`),
+  lifetime reconnections, and `continue_sensor=True` (aging across runs,
+  offsets, end-of-life reconnection, and a split chain of runs matching one
+  long replay bit for bit). Uses a constant-output stub model and data stub.
 - `test_plot_utils.py` — the plotting utilities (`plot_replay`,
   `plot_twinning_history` and the shared `utils/plot_common.py`). Asserts what
   the figures *contain* rather than how they look: that every logged callback

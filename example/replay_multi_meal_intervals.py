@@ -9,6 +9,12 @@ here.
 This mirrors the interval twinning workflow on the replay side, so the whole
 multi-day simulation is reconstructed from independent per-day models joined by
 their carry-over state, then shown as one continuous trace.
+
+All days are observed by **one continuous CGM sensor**: the same
+``Vettoretti19CGM`` object is passed to every replay, with
+``continue_sensor=True`` from day 2 on, so the sensor keeps its error
+realization, noise memory and age across the day boundaries instead of being
+replaced by a fresh one each day.
 """
 
 from multiprocessing import freeze_support
@@ -18,6 +24,7 @@ import matplotlib.pyplot as plt
 
 from py_replay_bg.model.multi_meal_t1d import MultiMealT1DModel
 from py_replay_bg import ReplayBG
+from py_replay_bg.sensors import Vettoretti19CGM
 from py_replay_bg.utils.agata_analysis import analyze_replay
 from py_replay_bg.utils.load_results import load_results
 from py_replay_bg.utils.numba_dicts import to_typed_f64_dict
@@ -41,6 +48,9 @@ if __name__ == '__main__':
             "No twin_multi_meal_intervals_day<n>.pkl found — run "
             "twin_multi_meal_intervals.py first.")
 
+    # One CGM sensor shared by all days (connected, and seeded, by the day-1 replay).
+    sensor = Vettoretti19CGM()
+
     # Replay each day in turn, carrying the previous day's final state forward.
     replay_list = []
     prev_model = None
@@ -62,8 +72,11 @@ if __name__ == '__main__':
                                       x0=prev_model.get_final_x0(),
                                       theta_prev=prev_model.get_theta())
 
+        # Day 1 connects a fresh sensor; later days continue the same one.
         out = rbg.replay(rbg_data=rbg_data,
                          model=model,
+                         sensor=sensor,
+                         continue_sensor=prev_model is not None,
                          path=save_folder, save_name=save_name)
 
         # Fold the AGATA metrics back into the saved replay pickle.
@@ -74,6 +87,11 @@ if __name__ == '__main__':
         # the next day.
         prev_model = model
         replay_list.append(out)
+
+        # The sensor's age at the start of the next day (0 = the step after this
+        # day's last one), in days: it keeps growing across the chain.
+        print(f"{save_name}: sensor age at end of day = "
+              f"{sensor.age(0) * rbg.environment.ts / (24 * 60):.3f} days")
 
     # Continuity check: each replayed day should start where the previous ended.
     print("\nReplay carry-over continuity (IG, mg/dL):")

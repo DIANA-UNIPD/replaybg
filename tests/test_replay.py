@@ -41,3 +41,32 @@ def test_replay_seeds_model_from_first_observed_glucose(sm_setup):
     # output[0] is model.output(0) taken right after the seed, before any step.
     assert result["output"][0] == pytest.approx(g0)
     np.testing.assert_array_equal(result["input"][0], rbg_data.u[0])
+
+
+def test_replay_context_tracks_hour_of_day(env):
+    from pathlib import Path
+
+    import pandas as pd
+
+    from py_replay_bg.callbacks import ReplayCallback
+
+    # A real day of data, so the hour of day changes along the replay.
+    df = pd.read_parquet(Path(__file__).resolve().parents[1] / "example" / "data_day_1.parquet")
+    df["t"] = pd.to_datetime(df["t"])
+    rbg_data = SingleMealT1DData(data=df, body_weight=100.0, environment=env)
+    model = SingleMealT1DModel(u2ss=rbg_data.u2ss, tsteps=rbg_data.tsteps)
+
+    class HourRecorder(ReplayCallback):
+        def __init__(self):
+            self.seen = {}
+
+        def action(self, ctx):
+            self.seen[ctx.k] = ctx.t_hour
+
+    rec = HourRecorder()
+    ReplayBG(plot_mode=False, verbose=False).replay(rbg_data, model=model, callbacks=[rec])
+
+    # ctx.t_hour is refreshed every step, not frozen at the hour of step 0.
+    assert len(set(rec.seen.values())) > 1
+    for k, hour in rec.seen.items():
+        assert hour == rbg_data.t_hour[k]

@@ -35,7 +35,8 @@ class ReplayContext:
     t_hour : float
         Hour-of-day at step ``k``.
     yts : int
-        Data/sensor cadence in minutes (e.g. 5); use it to self-gate.
+        Data cadence in integration steps (``rbg_data.yts``, i.e. 5 minutes when
+        ``ts=1``); use it to self-gate. A sensor's own cadence is ``sensor.ts``.
     u : numpy.ndarray
         Live, mutable input vector for this step (model units). Callbacks edit it
         through the helpers; later callbacks see earlier edits.
@@ -56,7 +57,8 @@ class ReplayContext:
         Mapping from channel index to channel name.
     model : object
         The live model (read-only by convention) for advanced state such as
-        plasma insulin (``model.Ip``) to derive insulin-on-board.
+        the plasma insulin trajectory (``model.Ip[k-1]``) to derive
+        insulin-on-board.
     shared : dict
         Free-form store for callbacks to exchange data by name. Empty at the
         start of the run; entries persist until overwritten and are never
@@ -92,7 +94,8 @@ class ReplayContext:
             The applied-input trajectory buffer (filled as the replay progresses).
         """
         self.k = 0
-        self.t_hour = rbg_data.t_hour[0]
+        self._t_hour = rbg_data.t_hour
+        self.t_hour = self._t_hour[0]
         self.yts = rbg_data.yts
         self.u = rbg_data.u[0].copy()
         self.output_history = output_history
@@ -112,6 +115,7 @@ class ReplayContext:
     def _advance(self, k, u):
         """Refresh the context for integration minute ``k`` with baseline ``u``."""
         self.k = k
+        self.t_hour = self._t_hour[k]
         self.u = u
 
     # -- input accessors (name-based) -----------------------------------------

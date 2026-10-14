@@ -1,3 +1,4 @@
+import copy
 import os
 import time
 from typing import Any
@@ -77,6 +78,43 @@ def _build_correlation_structure(unknown_parameters_prior, correlations):
         'R_inv_minus_I': R_inv - np.eye(k),
     }
 
+def _top_distinct(results, n, fun_tol=1e-6):
+    """Selects the ``n`` best multi-start results with distinct objectives.
+
+    Results are ranked by ``fun`` (stable, so ties keep the start order). A
+    result whose objective is within ``fun_tol`` of an already-selected one is
+    treated as a duplicate optimum and skipped, and the selection stops at the
+    first non-finite objective.
+
+    Parameters
+    ----------
+    results : list of scipy.optimize.OptimizeResult
+        The raw multi-start results.
+    n : int
+        The maximum number of results to select.
+    fun_tol : float, optional, default : 1e-6
+        The absolute objective difference below which two results are
+        considered the same optimum.
+
+    Returns
+    -------
+    list of int
+        The indices (into ``results``) of the selected starts, best first.
+    """
+    funs = np.array([r.fun for r in results], dtype=float)
+    selected = []
+    for i in np.argsort(funs, kind='stable'):
+        if len(selected) >= n or not np.isfinite(funs[i]):
+            break
+        if all(abs(funs[i] - funs[j]) > fun_tol for j in selected):
+            selected.append(int(i))
+    return selected
+
+def _ordinal(n):
+    """Returns ``n`` as an English ordinal (1st, 2nd, 3rd, 4th, ..., 11th, ...)."""
+    suffix = 'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')
+    return f'{n}{suffix}'
+
 class Twinner():
     """A class that estimates model parameters by maximizing a posterior objective.
 
@@ -97,6 +135,11 @@ class Twinner():
         The number of multi-start optimisations.
     verbose : bool
         A boolean that specifies the verbosity of the twinner.
+    polish : bool
+        A boolean that specifies whether the best multi-start results are
+        refined with a tight-tolerance polish.
+    n_polish : int
+        The number of best distinct multi-start results that are polished.
     log_history : bool
         A boolean that specifies whether the optimisation history is recorded.
     history : dict
@@ -106,7 +149,7 @@ class Twinner():
 
     Methods
     -------
-    twin(model, rbg_data, unknown_parameters_prior):
+    twin(model, rbg_data, unknown_parameters_prior, correlations=None):
         Runs the multi-start MAP estimation and returns the best parameters.
     """
 
@@ -117,6 +160,7 @@ class Twinner():
                  log_history: bool = False,
                  verbose: bool = True,
                  polish: bool = True,
+                 n_polish: int = 8,
     ):
         """Constructs all the necessary attributes for the Twinner object.
 
@@ -136,17 +180,29 @@ class Twinner():
             A boolean that specifies the verbosity of the twinner.
         polish : bool, optional, default : True
             A boolean that specifies whether to run a deterministic tight-tolerance
-            refinement of the best multi-start result. Powell's default line-search
-            tolerance stops early on the ill-conditioned (sloppy) physiological
-            likelihood; the polish restarts Powell from the best point with tight
-            tolerances until the objective stops improving, recovering the true
-            optimum. Off preserves the raw multi-start behaviour.
+            refinement of the ``n_polish`` best distinct multi-start results.
+            Powell's default line-search tolerance stops early on the
+            ill-conditioned (sloppy) physiological likelihood; the polish restarts
+            Powell from each of them with tight tolerances until the objective
+            stops improving, and the best polished result is kept. Off preserves
+            the raw multi-start behaviour.
+        n_polish : int, optional, default : 8
+            The number of best multi-start results (with distinct objectives)
+            that are polished; the best polished result is kept. The raw
+            default-tolerance ranking is a poor guide to which start polishes
+            into the best optimum, so polishing several starts is far more
+            reliable than polishing only the best one. The polishes run in
+            parallel when ``parallelize`` is ``True``. ``1`` polishes only the
+            best start. Ignored when ``polish`` is ``False``.
         """
+        if n_polish < 1:
+            raise ValueError("n_polish must be at least 1")
         self.parallelize = parallelize
         self.n_jobs = -1 if n_jobs is None else n_jobs
         self.n_starts = n_starts
         self.verbose = verbose
         self.polish = polish
+        self.n_polish = n_polish
 
         self.log_history = log_history
         if self.log_history:
@@ -160,15 +216,18 @@ class Twinner():
         """Runs the multi-start MAP estimation for a model.
 
         Builds ``n_starts`` initial guesses by sampling the parameter priors,
-        runs a bounded Powell optimisation of the negative log-posterior from
-        each start (sequentially or in parallel), and selects the start with the
-        lowest objective. Integer parameters are rounded and all parameters are
-        clipped to their bounds before being returned.
+        runs a Powell optimisation of the negative log-posterior (bounds enforced
+        through the prior) from each start (sequentially or in parallel),
+        polishes the ``n_polish`` best starts with distinct objectives (when
+        ``polish`` is on, sequentially or in parallel), and selects the result
+        with the lowest objective. Integer
+        parameters are rounded and all parameters are clipped to their bounds
+        before being returned.
 
         Parameters
         ----------
         model : object
-            A model instance being fit, implementing ``reset(theta_dict)``,
+            A model instance being fit, implementing ``reset(theta0, g0, u0)``,
             ``step(u, t)`` and ``output(t)``.
         rbg_data : object
             A data object used to compute the likelihood.
@@ -215,6 +274,7 @@ class Twinner():
             print('--- Twinning (MAP estimation) ---')
             print(f'  starts          : {self.n_starts}')
             print(f'  mode            : {mode}')
+            print(f'  polish          : ' + (f'top {self.n_polish} distinct starts' if self.polish else 'off'))
             print(f'  parameters ({len(param_names)})  : {", ".join(param_names)}')
             if correlation_structure is not None:
                 pairs = ", ".join(f'{a}~{b}: {rho:g}'
@@ -246,20 +306,44 @@ class Twinner():
                    for a in tqdm(start_guesses, desc='Twinning', disable=not self.verbose)]
             results = [r for r, _ in raw]
 
-        elapsed = time.perf_counter() - t0
-
-        # Get the best result
-        best = min(results, key=lambda r: r.fun)
-
-        # Refine the best start with a deterministic tight-tolerance polish. The
+        # Refine the best starts with a deterministic tight-tolerance polish. The
         # multi-start Powell runs at scipy's default tolerance, which halts early
         # on the sloppy (ill-conditioned) physiological likelihood ridge; a
-        # tight-tolerance restart loop from the best point walks the rest of the
-        # way down to the true optimum. Runs in-process (no RNG) so twinning stays
+        # tight-tolerance restart loop walks the rest of the way down to the
+        # optimum. The raw ranking is a poor guide to which start polishes into
+        # the best optimum, so the n_polish best distinct starts are polished and
+        # the best polished result is kept. No RNG is involved, so twinning stays
         # reproducible.
-        if self.polish and np.isfinite(best.fun):
-            best = self._polish(best, model, rbg_data, unknown_parameters_prior,
-                                correlation_structure)
+        candidates = _top_distinct(results, self.n_polish) if self.polish else []
+        if candidates:
+            # Copies, so the raw results (used in the summary) stay untouched
+            polish_args = [copy.copy(results[i]) for i in candidates]
+            if self.parallelize and len(candidates) > 1:
+                ctx = multiprocessing.get_context('fork' if os.name != 'nt' else 'spawn')
+                with ctx.Pool(processes=min(n_jobs, len(candidates))) as pool:
+                    raw = list(tqdm(
+                        pool.imap(_run_polish, polish_args),
+                        total=len(candidates),
+                        desc='Polishing',
+                        disable=not self.verbose
+                    ))
+                polished = [r for r, _ in raw]
+                if self.log_history:
+                    for _, h in raw:
+                        if h is not None:
+                            for k in self.history:
+                                self.history[k].extend(h[k])
+            else:
+                polished = [self._polish(r, model, rbg_data, unknown_parameters_prior, correlation_structure)
+                            for r in tqdm(polish_args, desc='Polishing', disable=not self.verbose)]
+            # min keeps the first on ties, i.e. the better raw rank
+            best_rank = min(range(len(polished)), key=lambda j: polished[j].fun)
+            best = polished[best_rank]
+        else:
+            best_rank = None
+            best = min(results, key=lambda r: r.fun)
+
+        elapsed = time.perf_counter() - t0
 
         # Print a convergence summary across all starts
         if self.verbose:
@@ -268,12 +352,19 @@ class Twinner():
             n_failed = len(funs) - len(finite)
             print('--- Twinning summary ---')
             print(f'  elapsed         : {elapsed:.1f} s')
-            print(f'  failed starts   : {n_failed} / {len(funs)}')
+            print(f'  failed starts   : {n_failed} / {len(funs)} (non-finite objective)')
             if len(finite):
-                print(f'  objective (neg log-posterior)')
-                print(f'    best          : {best.fun:.3f}')
-                print(f'    min/med/max   : {finite.min():.3f} / '
-                      f'{np.median(finite):.3f} / {finite.max():.3f}')
+                print(f'  objective (neg log-posterior, lower is better)')
+                print(f'    raw starts    : min {finite.min():.3f} / med {np.median(finite):.3f} / '
+                      f'max {finite.max():.3f}')
+                if candidates:
+                    pol = np.array([r.fun for r in polished], dtype=float)
+                    winner = candidates[best_rank]
+                    print(f'    polished ({len(candidates)})  : best {pol.min():.3f} / worst {pol.max():.3f}')
+                    print(f'    final         : {best.fun:.3f}  (start {winner}, raw {results[winner].fun:.3f}, '
+                          f'{_ordinal(best_rank + 1)} best distinct raw start)')
+                else:
+                    print(f'    final         : {best.fun:.3f}  (not polished)')
             else:
                 print('  WARNING: no start produced a finite objective '
                       '(check priors/bounds and the model).')
@@ -614,6 +705,10 @@ def _run_optimization(args):
     neg_log_posterior_fn, log_posterior_components_fn, unknown_parameters_prior, model, rbg_data, \
         correlation_structure = _worker_args
 
+    # A pool process runs many tasks and its history keeps growing, so mark where this task starts
+    twinner = neg_log_posterior_fn.__self__
+    n0 = len(twinner.history['theta']) if twinner.log_history else 0
+
     # Run the optimization
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -625,8 +720,40 @@ def _run_optimization(args):
                               'disp': False,
                           })
 
-    # Return a snapshot of history so the parent process can merge it (needed in parallel mode
-    # where worker-side mutations to self.history never reach the parent).
+    # Return this task's slice of history so the parent process can merge it (needed in parallel
+    # mode where worker-side mutations to self.history never reach the parent).
+    history = {k: list(v[n0:]) for k, v in twinner.history.items()} if twinner.log_history else None
+    return result, history
+
+def _run_polish(start):
+    """Polishes a single multi-start result (module-level worker).
+
+    Defined at module scope so it can be pickled and dispatched to worker
+    processes by multiprocessing. Reads the shared optimisation arguments from
+    the module-global ``_worker_args`` and calls :meth:`Twinner._polish`.
+
+    Parameters
+    ----------
+    start : scipy.optimize.OptimizeResult
+        The raw multi-start result to polish.
+
+    Returns
+    -------
+    tuple
+        The pair ``(result, history)`` where ``result`` is the polished
+        ``scipy.optimize.OptimizeResult`` and ``history`` is this task's slice of
+        the twinner history (or ``None`` when history logging is disabled).
+    """
+    # Get the worker arguments
+    neg_log_posterior_fn, log_posterior_components_fn, unknown_parameters_prior, model, rbg_data, \
+        correlation_structure = _worker_args
+
+    # The pool is forked after the parent merged the start history, so mark where this task starts
     twinner = neg_log_posterior_fn.__self__
-    history = {k: list(v) for k, v in twinner.history.items()} if twinner.log_history else None
+    n0 = len(twinner.history['theta']) if twinner.log_history else 0
+
+    # Run the polish
+    result = twinner._polish(start, model, rbg_data, unknown_parameters_prior, correlation_structure)
+
+    history = {k: list(v[n0:]) for k, v in twinner.history.items()} if twinner.log_history else None
     return result, history

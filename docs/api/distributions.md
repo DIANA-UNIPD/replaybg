@@ -1,7 +1,7 @@
 # Distributions
 
 Prior distributions used in the `unknown_parameters_prior` dict. Each exposes
-`evaluate(x)`, `cdf(x)` and `sample(min, max, seed)`.
+`evaluate(x)` (the pdf), `log_pdf(x)`, `cdf(x)` and `sample(min, max, seed)`.
 
 ## Normal
 

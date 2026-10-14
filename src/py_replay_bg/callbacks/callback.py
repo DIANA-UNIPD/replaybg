@@ -23,8 +23,9 @@ class ReplayCallback:
     ...
     Attributes
     ----------
-    name : str
-        Identifies this callback in the action log. Defaults to the class name.
+    name : str or None
+        Identifies this callback in the action log. Defaults to ``None``, in
+        which case ``replay()`` uses the class name.
         Set a distinct ``name`` when using two instances of the same class.
     rbg_data : object
         The replay ``rbg_data``, injected before the run starts so callbacks can
@@ -37,8 +38,9 @@ class ReplayCallback:
         Inspects the context and modifies the current-step inputs in place.
     """
 
-    #: Identifies this callback in the action log. Defaults to the class name.
-    #: Set a distinct ``name`` when using two instances of the same class.
+    #: Identifies this callback in the action log. When ``None`` (the default),
+    #: ``replay()`` uses the class name. Set a distinct ``name`` when using two
+    #: instances of the same class.
     name: str = None
 
     #: The replay ``rbg_data`` is injected here before the run starts, so

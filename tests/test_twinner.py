@@ -29,7 +29,7 @@ from py_replay_bg.distributions import Gamma, LogNormal, Normal, Uniform
 from py_replay_bg.data.single_meal_t1d_data import SingleMealT1DData
 from py_replay_bg.model.single_meal_t1d import SingleMealT1DModel
 from py_replay_bg.utils.numba_dicts import to_typed_f64_dict
-from py_replay_bg.twinner.twinner import Twinner, _build_correlation_structure
+from py_replay_bg.twinner.twinner import Twinner, _build_correlation_structure, _top_distinct
 
 
 EXAMPLE_DIR = Path(__file__).resolve().parents[1] / "example"
@@ -39,6 +39,39 @@ EXAMPLE_DIR = Path(__file__).resolve().parents[1] / "example"
 def tw():
     """A quiet, sequential twinner (config irrelevant for the unit-method tests)."""
     return Twinner(parallelize=False, n_starts=4, verbose=False)
+
+
+# --------------------------------------------------------------------------- #
+# _top_distinct
+# --------------------------------------------------------------------------- #
+def _results(*funs):
+    return [SimpleNamespace(fun=f) for f in funs]
+
+
+def test_top_distinct_ranks_best_first():
+    assert _top_distinct(_results(3.0, 1.0, 2.0), 3) == [1, 2, 0]
+
+
+def test_top_distinct_caps_at_n():
+    assert _top_distinct(_results(3.0, 1.0, 2.0, 0.5), 2) == [3, 1]
+
+
+def test_top_distinct_skips_duplicate_optima():
+    # 1.0 and 1.0 + 1e-8 are the same optimum; the earlier start is kept
+    assert _top_distinct(_results(1.0 + 1e-8, 1.0, 2.0, 1.0 + 1e-3), 3) == [1, 3, 2]
+
+
+def test_top_distinct_stops_at_non_finite():
+    assert _top_distinct(_results(np.inf, 2.0, np.nan, 1.0), 4) == [3, 1]
+
+
+def test_top_distinct_all_failed_is_empty():
+    assert _top_distinct(_results(np.inf, np.nan), 8) == []
+
+
+def test_n_polish_must_be_positive():
+    with pytest.raises(ValueError):
+        Twinner(n_polish=0)
 
 
 # --------------------------------------------------------------------------- #
@@ -343,3 +376,67 @@ def test_twin_is_deterministic(sm_setup):
 
     np.testing.assert_array_equal(r1["x"], r2["x"])
     assert r1["fun"] == r2["fun"]
+
+
+# Two kinetic parameters on the real day: a landscape with several optima, so
+# polishing more than the best raw start can matter.
+TWO_PARAM_PRIOR = {
+    "SI": {"prior": Uniform(a=1e-5, b=0.1), "min": 1e-5, "max": 0.1},
+    "kabs": {"prior": Uniform(a=1e-4, b=0.5), "min": 1e-4, "max": 0.5},
+}
+
+
+def test_twin_n_polish_1_polishes_only_best_raw_start(sm_setup):
+    model, rbg_data = sm_setup
+    twinner = Twinner(parallelize=False, n_starts=4, n_polish=1, verbose=False)
+    result = twinner.twin(model, rbg_data, TWO_PARAM_PRIOR)
+
+    # Reproduce the pre-n_polish behaviour by hand: best raw start, polished once
+    raw = Twinner(parallelize=False, n_starts=4, polish=False, verbose=False)
+    raw_best = raw.twin(model, rbg_data, TWO_PARAM_PRIOR)
+    start = SimpleNamespace(x=raw_best["x"], fun=raw_best["fun"])
+    expected = twinner._polish(start, model, rbg_data, TWO_PARAM_PRIOR)
+
+    np.testing.assert_allclose(result["x"], expected.x)
+    assert result["fun"] == expected.fun
+
+
+def test_twin_more_polishes_never_worse(sm_setup):
+    model, rbg_data = sm_setup
+    one = Twinner(parallelize=False, n_starts=6, n_polish=1, verbose=False).twin(
+        model, rbg_data, TWO_PARAM_PRIOR)
+    many = Twinner(parallelize=False, n_starts=6, n_polish=4, verbose=False).twin(
+        model, rbg_data, TWO_PARAM_PRIOR)
+    assert many["fun"] <= one["fun"]
+
+
+def test_twin_parallel_polish_matches_sequential(sm_setup):
+    model, rbg_data = sm_setup
+    seq = Twinner(parallelize=False, n_starts=4, n_polish=3, log_history=True, verbose=False)
+    par = Twinner(parallelize=True, n_jobs=2, n_starts=4, n_polish=3, log_history=True, verbose=False)
+    r_seq = seq.twin(model, rbg_data, TWO_PARAM_PRIOR)
+    r_par = par.twin(model, rbg_data, TWO_PARAM_PRIOR)
+
+    np.testing.assert_array_equal(r_seq["x"], r_par["x"])
+    assert r_seq["fun"] == r_par["fun"]
+    # Workers return only their own slice of history: no duplicated rows
+    assert len(par.history["theta"]) == len(seq.history["theta"])
+
+
+def test_replaybg_twin_passes_n_polish(monkeypatch):
+    from py_replay_bg import replaybg as replaybg_module
+    from py_replay_bg.replaybg import ReplayBG
+
+    captured = {}
+
+    class FakeTwinner:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        def twin(self, **kwargs):
+            return {"fun": 0.0, "x": np.array([1.0])}
+
+    monkeypatch.setattr(replaybg_module, "Twinner", FakeTwinner)
+    rbg = ReplayBG(verbose=False, plot_mode=False)
+    rbg.twin(rbg_data=None, model=None, unknown_parameters_prior={"SI": {}}, n_polish=3)
+    assert captured["n_polish"] == 3

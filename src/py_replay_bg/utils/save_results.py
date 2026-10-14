@@ -4,7 +4,7 @@ from datetime import datetime
 
 
 def save_results(results: dict, path: str, name: str | None, prefix: str) -> str:
-    """Pickles ``results`` to ``<path>/<name>.pkl``, creating ``path`` if needed.
+    """Pickles ``results`` to ``<path>/<prefix>_<name>.pkl``, creating ``path`` if needed.
 
     Parameters
     ----------
@@ -13,10 +13,10 @@ def save_results(results: dict, path: str, name: str | None, prefix: str) -> str
     path : str
         Directory where the file will be written. Created if missing.
     name : str or None
-        File name (with or without the ``.pkl`` extension). If ``None``, defaults
-        to ``f"{prefix}_{YYYY_mm_dd}"``.
+        Base file name (with or without the ``.pkl`` extension). If ``None``,
+        defaults to today's date (``YYYY_mm_dd``).
     prefix : str
-        Prefix used to build the default name when ``name`` is ``None`` (e.g.
+        Prefix always prepended to the file name as ``<prefix>_`` (e.g.
         ``"twin"`` or ``"replay"``).
 
     Returns

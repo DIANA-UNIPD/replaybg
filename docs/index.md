@@ -68,9 +68,9 @@ dynamics. It works in two steps:
                          MultiMealExtended…      MultiMealExtended…    │
         ┌──────────────────────────────────────────────────────────  ┘
         │
-        ├─▶  rbg.twin()    MAP estimation (multi-start Powell)  ─▶  theta (the digital twin)
+        ├─▶  rbg.twin()    MAP estimation (multi-start Powell + polish)  ─▶  theta (the digital twin)
         │
-        └─▶  rbg.replay()  forward simulation with theta        ─▶  predicted glucose trace
+        └─▶  rbg.replay()  forward simulation with theta                 ─▶  predicted glucose trace
 ```
 
 Ready to build your first digital twin? Head to

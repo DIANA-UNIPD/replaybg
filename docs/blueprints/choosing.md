@@ -14,17 +14,18 @@ resulting digital twin, and it defines the twin's **domain of applicability** an
 final capabilities.
 
 !!! important "You choose the blueprint explicitly"
-    Unlike the old py_replay_bg (`ReplayBG(blueprint='multi-meal')`), the current
+    Unlike py_replay_bg 1.x (`ReplayBG(blueprint='multi-meal')`), the current
     ReplayBG has **no blueprint string**. You select a blueprint simply by
     importing and instantiating the matching model + data classes. ReplayBG will
     **not** choose one for you based on the data — this is up to you.
 
     ```python
-    from data.multi_meal_t1d_data import MultiMealT1DData
-    from model.multi_meal_t1d import MultiMealT1DModel
+    from py_replay_bg.data.multi_meal_t1d_data import MultiMealT1DData
+    from py_replay_bg.model.multi_meal_t1d import MultiMealT1DModel
 
     rbg_data = MultiMealT1DData(data=df, environment=rbg.environment)
-    model = MultiMealT1DModel(u2ss=rbg_data.u2ss, tsteps=rbg_data.tsteps, t_start=t_start)
+    model = MultiMealT1DModel(u2ss=rbg_data.u2ss, tsteps=rbg_data.tsteps,
+                              t_start=rbg_data.t_start)
     ```
 
 ## How to decide
@@ -51,18 +52,20 @@ The driver behind the choice is the **data** you want to twin.
 
 ## What about data spanning more than one day?
 
-Each multi-meal digital twin represents a **single day** (its equations cover the
-meals and the insulin-sensitivity profile of one day, and it starts from steady
-state). To cover a longer recording, you create **multiple twins** — one per day
-— and "glue" them together by carrying the physiological state forward:
+Each multi-meal digital twin represents a **single day**: its equations cover the
+meals and the insulin-sensitivity profile of one day. On a cold start its insulin
+and meal compartments start at steady state (basal insulin, empty gut), while
+plasma and interstitial glucose start at the first observed CGM value. To cover a
+longer recording, you create **multiple twins** — one per day — and "glue" them
+together by carrying the physiological state forward:
 
 1. split the data into single days;
-2. twin the first day starting from steady-state conditions;
+2. twin the first day from a cold start;
 3. twin each subsequent day starting from the **final state of the previous day**
    (`model.get_final_x0()` → next `x0`, `model.get_theta()` → next `theta_prev`);
 4. iterate.
 
-This eliminates the steady-state assumption for every day except the first. See
+This removes the steady-state assumption for every day except the first. See
 the multi-day interval example in the [Twinning Procedure](../twinning.md#twinning-multi-day-intervals).
 
 ## Data requirements

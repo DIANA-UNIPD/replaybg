@@ -59,7 +59,7 @@ plugins:
             members_order: source
             show_if_no_docstring: true
             show_source: true
-            docstring_style: google
+            docstring_style: numpy
             filters:
               - "!^__(?!init)"    # hide dunder except __init__
 

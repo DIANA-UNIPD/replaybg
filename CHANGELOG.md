@@ -4,7 +4,49 @@ All notable changes to `py-replay-bg` are documented here. This project follows
 [PEP 440](https://peps.python.org/pep-0440/) versioning; pre-releases (e.g. `2.0.0b1`) are
 **not** installed by a plain `pip install` — pass `--pre` to opt in.
 
-## 2.0.0b2 — unreleased (beta)
+## 2.0.0b3 — unreleased (beta)
+
+- **Top-n polish**: the twinner now polishes the `n_polish` best multi-start
+  results with distinct objectives (default 8) and keeps the best polished one,
+  instead of polishing only the best raw start. The raw default-tolerance ranking
+  is a poor guide to which start polishes into the best optimum. `n_polish` is a
+  new optional argument of `ReplayBG.twin()` and `Twinner`; the polishes run in
+  parallel on `n_jobs` when `parallelize=True`. `n_polish=1` restores the
+  previous behaviour. The verbose twinning summary now reports the raw starts,
+  the polished results and the final objective separately.
+- Fixed duplicated rows in the optimisation history (`log_history=True`) in
+  parallel mode: each worker returned its whole accumulated history instead of
+  only the current start's evaluations.
+- Fixed `ReplayContext.t_hour`: it was set once from the first step and never
+  refreshed, so callbacks always saw the hour of day of step 0. It now follows
+  the current step `k`.
+- **CGM sensor fixes**:
+    - `Sensor.max_lifetime` is now `1440 * 10` integration steps (10 days at
+      `ts=1`); it was `1400 * 10` (about 9.72 days). Replays of 14000 steps or
+      more get a different sensor realization, because the reconnection now
+      happens at step 14400. Shorter replays are unchanged.
+    - `t_offset` is now consistently in integration steps. `replay()` used it
+      in steps, but `Vettoretti19CGM.measure` added it to `t` in days. The new
+      `Sensor.age(k)` (`k - connected_at + t_offset`) drives both the lifetime
+      check (now `age >= max_lifetime`) and the `t` passed to `measure`, which
+      is the sensor's age in days with `t_offset` included. Custom sensors must
+      not add `t_offset` themselves. The day conversion now honours
+      `environment.ts` instead of assuming 1-minute steps.
+    - Sharing a sensor across replay runs now works, through the new
+      `replay(..., continue_sensor=False)` argument. When `True`, `replay()`
+      keeps the sensor's error realization, noise memory and age instead of
+      reseeding and reconnecting it. Before, `replay()` always reconnected the
+      sensor, which also reset `t_offset`, so `add_offset()` had no effect.
+      At the end of a run, `replay()` now rebases `sensor.connected_at` by
+      `tsteps`, so back-to-back runs chain contiguously.
+    - Added `tests/test_sensors.py`. `example/replay_multi_meal_intervals.py`
+      now replays all days with one shared sensor (`continue_sensor=True`).
+- Documentation brought in sync with the code: package-qualified imports
+  (`py_replay_bg.*`) in every snippet, PyPI install instructions, `cho`/`bolus`
+  units (rates per minute over the 5-minute row), the model `reset(theta0, g0,
+  u0)` contract, the polish, and API reference rendering (NumPy docstring style).
+
+## 2.0.0b2 — 2026-09-27
 
 - **Model seeding fix**: the model now seeds the first CGM value and insulin
   from the actual starting data instead of basal values (previously the

@@ -26,11 +26,30 @@ p_{Y|\boldsymbol{\theta},U}(Y|\boldsymbol{\theta},U)\, p_{\boldsymbol{\theta}}(\
 $$
 
 Concretely, ReplayBG **minimizes the negative log-posterior**
-($-(\log\text{-prior} + \log\text{-likelihood})$) with a bounded **Powell**
+($-(\log\text{-prior} + \log\text{-likelihood})$) with a **Powell**
 optimisation (`scipy.optimize.minimize`), run from `n_starts` different initial
 guesses (multi-start) sampled from the priors, optionally in parallel across CPUs.
-The best start is kept. The likelihood uses a Gaussian error model with a constant
-5% coefficient of variation.
+Powell itself is unbounded: the bounds are enforced by the prior, which is $-\infty$
+outside `[min, max]`, and the final estimate is rounded (integer parameters) and
+clipped to the bounds. Start `i` is sampled with seed `i`, so twinning is
+deterministic.
+
+Each start runs at scipy's default tolerance, which stops early on the sloppy
+physiological likelihood, so the `n_polish` best starts (default 8) are then
+**polished**: Powell is restarted from each of them with tight tolerances
+(`xtol = ftol = 1e-8`) until the objective stops improving, for at most 5 restarts
+of at most `min(1000 × n_params, 8000)` evaluations each. Starts whose objective
+is within `1e-6` of an already-selected one are skipped as duplicates, and failed
+(non-finite) starts are never polished. The best polished result is kept.
+Polishing several starts rather than only the best one matters because the raw
+ranking is a poor guide to which start polishes into the best optimum. With
+`parallelize=True` the polishes also run in parallel, on up to
+`min(n_jobs, n_polish)` processes. `n_polish=1` polishes only the best start (the
+behaviour before 2.0.0b3); polishing can be switched off entirely only by using
+[`Twinner`](api/twinner.md) directly with `polish=False`.
+
+The likelihood uses a Gaussian error model with a constant 5% coefficient of
+variation.
 
 !!! note "Only MAP — no MCMC"
     The current ReplayBG uses **MAP only**. It produces a single point estimate
@@ -48,7 +67,8 @@ result = rbg.twin(
     unknown_parameters_prior=unknown_parameters_prior,
     correlations=None,
     n_starts=64,
-    parallelize=True, n_jobs=-1,
+    n_polish=8,
+    parallelize=True, n_jobs=-1,   # default: parallelize=False, n_jobs=None (all CPUs)
     log_history=False,
     path=None, save_name=None,
 )
@@ -57,8 +77,8 @@ theta = result['theta']   # {name: value} — the digital twin
 
 !!! warning "Guard multiprocessing"
     `parallelize=True` uses multiprocessing, so the whole script must sit behind
-    `if __name__ == '__main__':` with `from multiprocessing import freeze_support`
-    /` freeze_support()` at the top of `main`.
+    `if __name__ == '__main__':`, calling `freeze_support()` (from
+    `multiprocessing`) at the top of the guarded block.
 
 ### The `unknown_parameters_prior` dict
 
@@ -78,7 +98,9 @@ each. Each entry maps a parameter name to:
 ```
 
 The `prior` is one of the [distributions](api/distributions.md) — each provides
-`evaluate()`, `cdf()` and `sample()`. Only the parameters you list are estimated;
+`evaluate(x)` (the pdf), `log_pdf(x)`, `cdf(x)` and `sample(min, max, seed)`;
+twinning uses `log_pdf` and `cdf` for the truncated log-prior and `sample` for the
+starts. Only the parameters you list are estimated;
 every other model parameter keeps its physiological default. So if your data has
 no lunch, simply omit `kabs_L` / `beta_L`.
 
@@ -88,14 +110,15 @@ You can encode prior **correlations** between parameters via the `correlations`
 argument — pairwise `{(name_a, name_b): rho}` with `rho` in `[-1, 1]`:
 
 ```python
-correlations = {('SI_B', 'p2'): -.5, ('SI_L', 'p2'): -.5, ('SI_D', 'p2'): -.5}
+correlations = {('SI_B', 'SI_D'): .53, ('SI_B', 'SI_L'): .46, ('SI_L', 'SI_D'): .46,
+                ('Gb', 'SI_B'): -.35, ('Gb', 'SI_L'): -.30, ('Gb', 'SI_D'): -.44}
 result = rbg.twin(..., correlations=correlations)
 ```
 
 The joint prior becomes a **Gaussian copula** over the named parameters: their
 marginals stay exactly as declared, and only the dependence structure is added.
-Correlated parameters must use a distribution with a `cdf` method (all built-in
-ones qualify). Passing `None` treats parameters as independent. See
+Every prior must provide a `cdf` method (it is used for the truncation
+correction and for the copula; all built-in distributions qualify). Passing `None` treats parameters as independent. See
 `docs/gaussian_copula_priors.pdf` in the repo for the math.
 
 ## Twinning single portions of data
@@ -108,14 +131,15 @@ also records the optimisation history and saves the results:
 ```python
 from multiprocessing import freeze_support
 import os, pandas as pd
-from data.single_meal_t1d_data import SingleMealT1DData
-from model.single_meal_t1d import SingleMealT1DModel
-from distributions import Normal, Gamma, LogNormal, Uniform
-from replaybg import ReplayBG
+from py_replay_bg.data.single_meal_t1d_data import SingleMealT1DData
+from py_replay_bg.model.single_meal_t1d import SingleMealT1DModel
+from py_replay_bg.distributions import Normal, Gamma, LogNormal, Uniform
+from py_replay_bg import ReplayBG
 
 if __name__ == '__main__':
     freeze_support()
     df = pd.read_parquet("data_day_1.parquet"); df['t'] = pd.to_datetime(df['t'])
+    df.loc[10, 'cho'] = 10; df.loc[10, 'cho_label'] = 'B'   # restore the missing breakfast
     save_folder = os.path.join(os.path.abspath(''), 'results')
 
     rbg = ReplayBG()
@@ -147,20 +171,20 @@ the blueprint classes and the parameters you estimate:
 === "Multi meal"
 
     ```python
-    from data.multi_meal_t1d_data import MultiMealT1DData
-    from model.multi_meal_t1d import MultiMealT1DModel
+    from py_replay_bg.data.multi_meal_t1d_data import MultiMealT1DData
+    from py_replay_bg.model.multi_meal_t1d import MultiMealT1DModel
 
     rbg_data = MultiMealT1DData(data=df, environment=rbg.environment)
     t_start = int((df["t"].iloc[0] - df["t"].iloc[0].normalize()).total_seconds() / 60)
     model = MultiMealT1DModel(u2ss=rbg_data.u2ss, tsteps=rbg_data.tsteps, t_start=t_start)
-    # estimate Gb, SG, f, p2, ka2, kd, kempt, SI_B/L/D, kabs_B/L/D/S, beta_B/L/D/S
+    # estimate e.g. Gb, SG, f, p2, ka2, kempt, SI_B/L/D, kabs_B/L/D/S, beta_B/L/D/S
     ```
 
 === "Multi meal extended"
 
     ```python
-    from data.multi_meal_extended_t1d_data import MultiMealExtendedT1DData
-    from model.multi_meal_extended_t1d import MultiMealExtendedT1DModel
+    from py_replay_bg.data.multi_meal_extended_t1d_data import MultiMealExtendedT1DData
+    from py_replay_bg.model.multi_meal_extended_t1d import MultiMealExtendedT1DModel
 
     rbg_data = MultiMealExtendedT1DData(data=df, environment=rbg.environment)
     t_start = int((df["t"].iloc[0] - df["t"].iloc[0].normalize()).total_seconds() / 60)
@@ -184,9 +208,9 @@ end state) and `model.get_theta()` (the parameters used to rescale that state).
 Pass them into the **next** day's model as `x0` and `theta_prev`.
 
 ```python
-from data.multi_meal_t1d_data import MultiMealT1DData
-from model.multi_meal_t1d import MultiMealT1DModel
-from utils.plot_twinning import _simulate
+from py_replay_bg.data.multi_meal_t1d_data import MultiMealT1DData
+from py_replay_bg.model.multi_meal_t1d import MultiMealT1DModel
+from py_replay_bg.utils.plot_twinning import _simulate
 
 def split_days(df):
     """Split a recording into daily segments at every 04:00 (the SI_D→SI_B boundary)."""
@@ -232,7 +256,11 @@ multi-day plot — is
 
 ## What is returned and saved
 
-`twin()` returns `{'theta', 'correlations', 'history'}`. When `path` is given, it
+`twin()` returns `{'theta', 'correlations', 'history'}`. With `log_history=True`,
+`history` is a dict of per-evaluation lists with keys `theta`, `log_prior`,
+`log_likelihood` and `log_posterior`, covering both the multi-start and the polish
+evaluations (merged from the worker processes in parallel mode); otherwise it is
+`None`. When `path` is given, it
 pickles `{theta, correlations, history, rbg_data}` to
 `<path>/twin_<save_name>.pkl`. See [Saving Results](saving_results.md), and
 [Analyzing Results](analyzing_results.md) for folding the AGATA fit metrics back

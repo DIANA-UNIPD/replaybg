@@ -137,7 +137,7 @@ class Vettoretti19CGM(Sensor):
         past_values : numpy.ndarray
             The series of past interstitial glucose concentrations (mg/dl).
         t : float
-            Current time, in days from when the sensor was connected.
+            The sensor's age, in days (``t_offset`` included).
 
         Returns
         -------
@@ -145,8 +145,8 @@ class Vettoretti19CGM(Sensor):
             The CGM measurement at the current time (mg/dl).
         """
         # Apply calibration error
-        ig_s = (self.cgm_error_parameters[0] + self.cgm_error_parameters[1] * (t + self.t_offset) +
-                self.cgm_error_parameters[2] * ((t + self.t_offset) ** 2)) * value + self.cgm_error_parameters[3]
+        ig_s = (self.cgm_error_parameters[0] + self.cgm_error_parameters[1] * t +
+                self.cgm_error_parameters[2] * (t ** 2)) * value + self.cgm_error_parameters[3]
 
         # Generate noise
         z = np.random.normal(0, 1)

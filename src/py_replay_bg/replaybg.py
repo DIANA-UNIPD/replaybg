@@ -28,7 +28,7 @@ class ReplayBG:
     -------
     twin(rbg_data, model, unknown_parameters_prior, ...):
         Runs the ReplayBG twinning (model identification) procedure.
-    replay(rbg_data, model, theta, ...):
+    replay(rbg_data, model, callbacks, sensor, ...):
         Runs the ReplayBG replay (forward simulation) procedure.
     """
 
@@ -64,6 +64,7 @@ class ReplayBG:
              unknown_parameters_prior: Dict = None,
              correlations: Dict = None,
              n_starts: int = 64,
+             n_polish: int = 8,
              parallelize: bool = False, n_jobs: int | None = None,
              log_history: bool = False,
              path: str | None = None, save_name: str | None = None,
@@ -74,9 +75,10 @@ class ReplayBG:
         via MAP estimation (multi-start Powell optimisation), delegating the work
         to a :class:`~twinner.twinner.Twinner`.
 
-        If ``path`` is provided, the twinning results (``theta``, ``history`` and
-        ``rbg_data``) are pickled to ``<path>/<name>.pkl``. When ``name`` is
-        omitted it defaults to ``twin_YYYY_mm_dd.pkl``.
+        If ``path`` is provided, the twinning results (``theta``,
+        ``correlations``, ``history`` and ``rbg_data``) are pickled to
+        ``<path>/twin_<save_name>.pkl``. When ``save_name`` is omitted it
+        defaults to ``twin_YYYY_mm_dd.pkl``.
 
         Parameters
         ----------
@@ -85,11 +87,11 @@ class ReplayBG:
             timestamps and observed glucose values consumed by the model.
         model : object, optional, default : None
             A model instance implementing the model interface contract
-            (``reset(theta_dict)``, ``step(u, t)``, ``output(t)``).
+            (``reset(theta0, g0, u0)``, ``step(u, t)``, ``output(t)``).
         unknown_parameters_prior : dict, optional, default : None
             A dictionary defining which parameters to estimate. Each entry maps a
             parameter name to a dict with keys ``prior`` (a distribution with
-            ``evaluate`` and ``sample``), ``min``, ``max`` and optional
+            ``log_pdf``, ``cdf`` and ``sample``), ``min``, ``max`` and optional
             ``integer``.
         correlations : dict, optional, default : None
             Optional pairwise prior correlations between parameters, specified as
@@ -102,6 +104,14 @@ class ReplayBG:
             parameters are treated as independent (the previous behaviour).
         n_starts : int, optional, default : 64
             An integer that specifies the number of multi-start optimisations.
+        n_polish : int, optional, default : 8
+            The number of best multi-start results (with distinct objectives)
+            refined with a tight-tolerance polish; the best polished result is
+            kept. Polishing several starts is far more reliable than polishing
+            only the best one, since the raw ranking is a poor guide to which
+            start polishes into the best optimum. The polishes run in parallel
+            (on ``n_jobs``) when ``parallelize`` is ``True``. ``1`` polishes only
+            the best start.
         parallelize : bool, optional, default : False
             A boolean that specifies whether to run the multi-start optimisation
             in parallel using multiprocessing.
@@ -128,8 +138,8 @@ class ReplayBG:
         # TODO: validate the inputs
 
         # Initialize the twinner
-        twinner = Twinner(parallelize=parallelize, n_jobs=n_jobs, n_starts=n_starts, log_history=log_history,
-                          verbose=self.environment.verbose)
+        twinner = Twinner(parallelize=parallelize, n_jobs=n_jobs, n_starts=n_starts, n_polish=n_polish,
+                          log_history=log_history, verbose=self.environment.verbose)
 
         # Run the twinning procedure
         theta_estimated = twinner.twin(model=model,
@@ -153,6 +163,7 @@ class ReplayBG:
                model: object = None,
                callbacks: list | None = None,
                sensor: object = None,
+               continue_sensor: bool = False,
                path: str | None = None, save_name: str | None = None,
                ) -> Dict:
         """Runs ReplayBG replay procedure.
@@ -171,9 +182,15 @@ class ReplayBG:
         When no sensor is supplied, ``ctx.measurement`` carries the true output, so
         behaviour is unchanged.
 
-        If ``path`` is provided, the replay results (the returned dict plus
-        ``rbg_data``) are pickled to ``<path>/<name>.pkl``. When ``name`` is
-        omitted it defaults to ``replay_YYYY_mm_dd.pkl``.
+        By default the sensor is reconnected (fresh error realization, seeded with
+        ``environment.seed``) at the start of every replay. With
+        ``continue_sensor=True`` the sensor carried in from a previous replay keeps
+        its error realization, noise memory and age instead, so a multi-day
+        recording replayed one segment at a time sees one continuous sensor.
+
+        If ``path`` is provided, the returned dict is pickled to
+        ``<path>/replay_<save_name>.pkl``. When ``save_name`` is omitted it
+        defaults to ``replay_YYYY_mm_dd.pkl``.
 
         Parameters
         ----------
@@ -182,7 +199,7 @@ class ReplayBG:
             replayed through the model.
         model : object, optional, default : None
             A model instance implementing the model interface contract
-            (``reset(theta_dict)``, ``step(u, t)``, ``output(t)``).
+            (``reset(theta0, g0, u0)``, ``step(u, t)``, ``output(t)``).
         callbacks : list or None, optional, default : None
             A list of :class:`~callbacks.callback.ReplayCallback` control policies
             invoked before each model step. Each may modify the current-step
@@ -191,6 +208,12 @@ class ReplayBG:
             An optional :class:`~sensors.sensor.Sensor` that observes the model
             output and produces a (noisy, sub-sampled) measurement at its own
             cadence. When ``None``, callbacks observe the true model output.
+        continue_sensor : bool, optional, default : False
+            If ``True``, do not reseed the RNG nor reconnect ``sensor``: keep its
+            current error realization and noise memory, and keep counting its age
+            (``sensor.age(k)``) from where the previous replay left it. Use it to
+            replay consecutive segments with the same sensor. Ignored without a
+            sensor.
         path : str or None, optional, default : None
             The directory where the results are pickled. If ``None``, results are
             not saved to disk.
@@ -237,16 +260,23 @@ class ReplayBG:
 
         use_sensor = sensor is not None
         if use_sensor:
-            # Seed the global RNG and (re)connect the sensor under that seed so its
-            # whole error realization (sampled parameters + per-step noise) is
-            # reproducible, regardless of when the sensor object was constructed.
-            np.random.seed(self.environment.seed)
-            sensor.connect_new(connected_at=0)
+            if not continue_sensor:
+                # Seed the global RNG and (re)connect the sensor under that seed so
+                # its whole error realization (sampled parameters + per-step noise)
+                # is reproducible, regardless of when the sensor object was
+                # constructed.
+                np.random.seed(self.environment.seed)
+                sensor.connect_new(connected_at=0)
             ts = sensor.ts
+            # Integration steps per day, to express the sensor's age in days.
+            steps_per_day = 24 * 60 / self.environment.ts
             n_samp = (rbg_data.tsteps - 1) // ts + 1
             measurement = np.full(n_samp, np.nan)
             measurement_time = np.zeros(n_samp, dtype=int)
-            measurement[0] = sensor.measure(out[0], past_values=out[:0], t=0.0)
+            if sensor.age(0) >= sensor.max_lifetime:
+                sensor.connect_new(connected_at=0)
+            measurement[0] = sensor.measure(out[0], past_values=out[:0],
+                                            t=sensor.age(0) / steps_per_day)
             measurement_time[0] = 0
             # Zero-order-held measurement at integration resolution (for ctx history).
             meas_hold = out.copy()
@@ -266,12 +296,12 @@ class ReplayBG:
 
             if use_sensor:
                 if k % ts == 0:
-                    if (k + sensor.t_offset) % sensor.max_lifetime == 0:
+                    if sensor.age(k) >= sensor.max_lifetime:
                         sensor.connect_new(connected_at=k)
                     j = k // ts
                     measurement[j] = sensor.measure(
                         out[k], past_values=out[:k],
-                        t=(k - sensor.connected_at) / (24 * 60))
+                        t=sensor.age(k) / steps_per_day)
                     measurement_time[j] = k
                     meas_hold[k] = measurement[j]
                 else:
@@ -286,6 +316,10 @@ class ReplayBG:
         if use_sensor:
             ret['measurement'] = measurement
             ret['measurement_time'] = measurement_time
+            # Rebase the connection step onto the next run's step frame, so a
+            # sensor carried over with continue_sensor=True keeps aging
+            # contiguously (the next run's step 0 follows this run's last step).
+            sensor.connected_at -= rbg_data.tsteps
 
         # Save results if a destination path was provided
         if path is not None:

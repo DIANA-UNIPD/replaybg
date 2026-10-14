@@ -17,12 +17,12 @@ algorithm in the loop?*
  raw DataFrame            Data class              Model (Numba jitclass)
  t, glucose, cho,   ─▶   SingleMealT1DData  ─▶   SingleMealT1DModel   ─┐
  bolus, basal, ...       MultiMealT1DData        MultiMealT1DModel     │
-                                                                       │
+                         MultiMealExtended…      MultiMealExtended…    │
         ┌──────────────────────────────────────────────────────────  ┘
         │
-        ├─▶  rbg.twin()    MAP estimation (multi-start Powell)  ─▶  theta (the digital twin)
+        ├─▶  rbg.twin()    MAP estimation (multi-start Powell + polish)  ─▶  theta (the digital twin)
         │
-        └─▶  rbg.replay()  forward simulation with theta        ─▶  predicted glucose trace
+        └─▶  rbg.replay()  forward simulation with theta                 ─▶  predicted glucose trace
 ```
 
 ## Installation
@@ -40,7 +40,7 @@ pip install py-replay-bg
 ```bash
 pip install --pre py-replay-bg
 # or pin an exact pre-release:
-pip install "py-replay-bg==2.0.0b2"
+pip install "py-replay-bg==2.0.0b3"
 ```
 
 `pip` skips pre-releases by default, so plain installs stay on the stable 1.x line until
@@ -79,8 +79,8 @@ columns:
 |---------------|-----------------------|----------------------------------------------------------|
 | `t`           | datetime              | 5-minute grid; **must** be converted with `pd.to_datetime` |
 | `glucose`     | float, mg/dL          | CGM; `NaN` allowed                                        |
-| `cho`         | float, g              | ingested carbs; `0` when no meal                         |
-| `bolus`       | float, U              | bolus insulin; `0` when no bolus                         |
+| `cho`         | float, g/min          | carb intake rate over the 5-min row (a row of `x` ⇒ `5x` g); `0` when no meal |
+| `bolus`       | float, U/min          | bolus rate over the 5-min row (a row of `x` ⇒ `5x` U); `0` when no bolus |
 | `basal`       | float, U/min          | basal insulin rate (per row)                             |
 | `bolus_label` | str                   | label of each bolus event                                |
 | `cho_label`   | str                   | meal type: `B`/`L`/`D`/`S`/`H` (breakfast/lunch/dinner/snack/hypo-treatment) |
@@ -93,14 +93,17 @@ from py_replay_bg.model.multi_meal_t1d import MultiMealT1DModel
 from py_replay_bg.distributions import Normal, Gamma, LogNormal, Uniform
 from py_replay_bg.utils.numba_dicts import to_typed_f64_dict
 
-df = pd.read_parquet("example/data_day_1_2.parquet")
+df = pd.read_parquet("example/data_day_1.parquet")
 df['t'] = pd.to_datetime(df['t'])          # the 't' column MUST be datetime
+
+# This synthetic trace is missing its first breakfast; add it back.
+df.loc[10, 'cho'] = 10
+df.loc[10, 'cho_label'] = 'B'
 
 rbg = ReplayBG()
 rbg_data = MultiMealT1DData(data=df, environment=rbg.environment)
 
-t_start = int((df["t"].iloc[0] - df["t"].iloc[0].normalize()).total_seconds() / 60)
-model = MultiMealT1DModel(u2ss=rbg_data.u2ss, tsteps=rbg_data.tsteps, t_start=t_start)
+model = MultiMealT1DModel(u2ss=rbg_data.u2ss, tsteps=rbg_data.tsteps, t_start=rbg_data.t_start)
 ```
 
 ### Step 1 — Create the digital twin (`twin`)
@@ -132,7 +135,8 @@ unknown_parameters_prior = {
 }
 
 # Optional: encode prior correlations between parameters (Gaussian copula).
-correlations = {('SI_B', 'p2'): -.5, ('SI_L', 'p2'): -.5, ('SI_D', 'p2'): -.5}
+correlations = {('SI_B', 'SI_D'): .53, ('SI_B', 'SI_L'): .46, ('SI_L', 'SI_D'): .46,
+                ('Gb', 'SI_B'): -.35, ('Gb', 'SI_L'): -.30, ('Gb', 'SI_D'): -.44}
 
 result = rbg.twin(rbg_data=rbg_data, model=model,
                   unknown_parameters_prior=unknown_parameters_prior,
@@ -174,8 +178,8 @@ Each `replay()` returns a dict with the predicted `output` (interstitial glucose
 
 ```python
 from py_replay_bg.utils.agata_analysis import analyze_replay
-analyze_replay(baseline, ts=5)
-analyze_replay(whatif, ts=5)
+analyze_replay(baseline, ts=5, verbose=True)
+analyze_replay(whatif, ts=5, verbose=True)
 ```
 
 See [`example/get_started.py`](example/get_started.py) for the full runnable code, including the
@@ -190,7 +194,7 @@ All example scripts and their sample `.parquet` data live in [`example/`](exampl
 | [`get_started.py`](example/get_started.py) | **Start here** — one-file twin → replay → counterfactual (multi-meal) |
 | [`twin_single_meal.py`](example/twin_single_meal.py) / [`replay_single_meal.py`](example/replay_single_meal.py) | Simplest variant: single-meal twinning, then replay from the saved fit |
 | [`twin_multi_meal.py`](example/twin_multi_meal.py) / [`replay_multi_meal.py`](example/replay_multi_meal.py) | Multi-meal model with time-of-day insulin sensitivity |
-| [`twin_multi_meal_intervals.py`](example/twin_multi_meal_intervals.py) / [`replay_multi_meal_intervals.py`](example/replay_multi_meal_intervals.py) | Multi-day recordings twinned day-by-day with carried-over state (x0 chaining) |
+| [`twin_multi_meal_intervals.py`](example/twin_multi_meal_intervals.py) / [`replay_multi_meal_intervals.py`](example/replay_multi_meal_intervals.py) | Multi-day recordings twinned day-by-day with carried-over state (x0 chaining), then replayed with one continuous CGM sensor across the days |
 | [`twin_multi_meal_extended.py`](example/twin_multi_meal_extended.py) / [`replay_multi_meal_extended.py`](example/replay_multi_meal_extended.py) | Two-day extended model with second-day meal labels |
 | [`replay_with_callbacks.py`](example/replay_with_callbacks.py) | Closed-loop replay: correction-bolus & hypo-treatment policies on a noisy CGM sensor |
 
@@ -202,7 +206,8 @@ reloads it. `get_started.py` keeps everything in memory instead.
 
 - **Twinning** (`rbg.twin`) performs MAP estimation — it maximises the log-posterior
   (`log_prior + log_likelihood`) with a multi-start Powell optimiser (`scipy.optimize.minimize`),
-  optionally parallelised across CPUs. It returns `{'theta', 'correlations', 'history'}`.
+  then polishes the `n_polish` best distinct starts with a tight-tolerance Powell and keeps the
+  best, optionally parallelised across CPUs. It returns `{'theta', 'correlations', 'history'}`.
 - **Replay** (`rbg.replay`) is a closed-loop forward simulation. It integrates the model step by
   step; before each step it invokes optional `callbacks` (control policies) through a
   `ReplayContext`, and can feed them a noisy, sub-sampled reading from an optional `sensor`
@@ -236,10 +241,12 @@ for the per-module breakdown.
 
 ## Project layout
 
+All paths are relative to `src/py_replay_bg/`.
+
 | Path | Role |
 |------|------|
 | `replaybg.py` | `ReplayBG` — top-level API: `.twin()` and `.replay()` |
-| `twinner/` | `Twinner` — MAP optimiser (multi-start + optional parallelism) |
+| `twinner/` | `Twinner` — MAP optimiser (multi-start + top-n polish + optional parallelism) |
 | `model/` | Numba `@jitclass` ODE models (single-meal, multi-meal, extended) |
 | `data/` | DataFrame → model-ready `rbg_data` preparation classes |
 | `distributions/` | Prior distributions (Normal, Gamma, LogNormal, Uniform) |

@@ -24,19 +24,28 @@ absorption rate (`kabs_B2`, `kabs_L2`, `kabs_S2`) and delay (`beta_B2`, `beta_L2
 
 !!! tip "Where to cut the extra data"
     Since the insulin-sensitivity profile repeats from 04:00, it is advised that
-    the primary window stop at 04:00. To keep computation reasonable, the extra
-    portion should not extend much past 11:00 of the next day.
+    the primary window stop at 04:00. Only breakfast has a second-day sensitivity:
+    from 11:00 of the next day the model goes back to the shared `SI_L` (then
+    `SI_D`). So, also to keep computation reasonable, the extra portion should not
+    extend much past 11:00 of the next day.
 
 ## Usage
 
 ```python
-from data.multi_meal_extended_t1d_data import MultiMealExtendedT1DData
-from model.multi_meal_extended_t1d import MultiMealExtendedT1DModel
+from py_replay_bg.data.multi_meal_extended_t1d_data import MultiMealExtendedT1DData
+from py_replay_bg.model.multi_meal_extended_t1d import MultiMealExtendedT1DModel
 
 rbg_data = MultiMealExtendedT1DData(data=df, environment=rbg.environment)
-t_start = int((df["t"].iloc[0] - df["t"].iloc[0].normalize()).total_seconds() / 60)
-model = MultiMealExtendedT1DModel(u2ss=rbg_data.u2ss, tsteps=rbg_data.tsteps, t_start=t_start)
+model = MultiMealExtendedT1DModel(u2ss=rbg_data.u2ss, tsteps=rbg_data.tsteps,
+                                  t_start=rbg_data.t_start)
 ```
+
+Here `t_start` matters at every step. As in multi-meal, the hour from the `t_hour`
+channel picks `SI_B` (04:00–10:59), `SI_L` (11:00–16:59) or `SI_D` (otherwise);
+in the breakfast window the model uses `SI_B2` instead of `SI_B` once
+`t + t_start >= 1440`, i.e. from midnight of the day after the one the data starts
+in. Second-day lunches and snacks are absorbed through `kabs_L2`/`kabs_S2` but
+still use `SI_L`/`SI_D`.
 
 Its input channels (`data_to_input`) extend the multi-meal ones with the
 second-occurrence meals: `meal_B`, `meal_L`, `meal_D`, `meal_S`, `meal_H`,
@@ -47,7 +56,8 @@ second-occurrence meals: `meal_B`, `meal_L`, `meal_D`, `meal_S`, `meal_H`,
 
 Flag the meal events of the *additional* portion by appending a `2` to their
 labels: `B` → `B2`, `L` → `L2`, `S` → `S2`. There is no need to relabel the
-insulin boluses, nor the hypo-treatments. For example:
+insulin boluses, nor the hypo-treatments. Dinners have no second-occurrence
+label, and any other label is silently dropped. For example:
 
 ```python
 import numpy as np
@@ -58,7 +68,7 @@ idx_split = np.where(hours == 3)[0][-1] + 1
 
 for label in ('B', 'L', 'S'):
     idx = np.where(df.cho_label.values == label)[0]
-    idx = idx[idx > idx_split]
+    idx = idx[idx >= idx_split]
     df.loc[idx, "cho_label"] = label + '2'
 ```
 
@@ -73,12 +83,12 @@ second-occurrence parameters:
 
 A complete extended twinning example lives in
 [`example/twin_multi_meal_extended.py`](https://github.com/DIANA-UNIPD/replaybg/blob/main/example/twin_multi_meal_extended.py).
-Its `unknown_parameters_prior` is the multi-meal one plus the extra second-day
-entries:
+Its `unknown_parameters_prior` estimates the multi-meal parameters below (it does
+not estimate `f`, `ka2` or `kd`) plus the extra second-day entries:
 
 ```python
 unknown_parameters_prior = {
-    # ... the multi-meal parameters (Gb, SG, p2, kd, kempt, SI_B/L/D,
+    # ... the multi-meal parameters (Gb, SG, p2, kempt, SI_B/L/D,
     #     kabs_B/L/D/S, beta_B/L/D/S) ...
     'kabs_B2': {'prior': LogNormal(mu=-5.4591, sigma=1.4396), 'min': 0, 'max': .5},
     'kabs_L2': {'prior': LogNormal(mu=-5.4591, sigma=1.4396), 'min': 0, 'max': .5},
@@ -90,7 +100,10 @@ unknown_parameters_prior = {
 }
 ```
 
-!!! note "Remember to trim before replaying"
-    The extra portion exists only to constrain the twinning fit. Before
-    [replaying](../replay.md), cut the data back to the primary window
-    (`df = df.iloc[0:idx_split, :]`).
+!!! note "Replaying only the primary window"
+    The extra portion exists only to constrain the twinning fit.
+    [`example/replay_multi_meal_extended.py`](https://github.com/DIANA-UNIPD/replaybg/blob/main/example/replay_multi_meal_extended.py)
+    replays the saved `rbg_data`, i.e. the full twinned window. To
+    [replay](../replay.md) only the primary window, build the data object from the
+    trimmed frame (`df.iloc[0:idx_split, :]`) and the model with that object's
+    `tsteps` and `t_start`.

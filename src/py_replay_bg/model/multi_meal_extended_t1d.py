@@ -180,7 +180,9 @@ class MultiMealExtendedT1DModel:
     tsteps : int
         Number of integration steps.
     t_start : int
-        Minute-of-day at which this segment starts (drives the time-of-day SI).
+        Minute-of-day at which this segment starts (used to switch to ``SI_B2``
+        on the second day and when chaining segments; the per-step SI window is
+        otherwise selected from the ``t_hour`` input channel).
     n_u : int
         Number of input channels (13).
     u : numpy.ndarray
