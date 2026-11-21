@@ -113,7 +113,7 @@ Health Informatics, (under revision, submitted October 2024)
 Science and Technology, online ahead of print, 2024, DOI: 10.1177/1932296824126211.
 - G. Cappon, M. Vettoretti, G. Sparacino, S. Del Favero, and A. Facchinetti "ReplayBG: a digital twin-based methodology
 to identify a personalized model from type 1 diabetes data and simulate glucose concentrations to assess alternative
-therapies", IEEE Transactions on Biomedical Engineering, vol. 70, no. 11, pp. 3105-3115, Nov 2023,
+therapies", IEEE Transactions on Biomedical Engineering, vol. 70, no. 11, pp. 3227-3238, Nov 2023,
 DOI: 10.1109/TBME.2023.3286856
 
 #### Conference papers and abstracts

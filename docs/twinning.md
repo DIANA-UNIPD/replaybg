@@ -30,7 +30,7 @@ Concretely, ReplayBG **minimizes the negative log-posterior**
 optimisation (`scipy.optimize.minimize`), run from `n_starts` different initial
 guesses (multi-start) sampled from the priors, optionally in parallel across CPUs.
 Powell itself is unbounded: the bounds are enforced by the prior, which is $-\infty$
-outside `[min, max]`, and the final estimate is rounded (integer parameters) and
+outside the open interval `(min, max)` (the bounds themselves are excluded), and the final estimate is rounded (integer parameters) and
 clipped to the bounds. Start `i` is sampled with seed `i`, so twinning is
 deterministic.
 
@@ -75,6 +75,14 @@ result = rbg.twin(
 theta = result['theta']   # {name: value} — the digital twin
 ```
 
+With `verbose=True` (the default) the twinner prints a run header (number of
+starts, sequential/parallel mode, polish setting, the parameters being estimated
+and any correlations), then a **twinning summary** — elapsed time, failed starts,
+and the objective of the raw starts, of the polished candidates and of the final
+result — and finally the **best-fit parameters**, flagging any that sits `at min
+bound` / `at max bound`. A parameter stuck at a bound usually means the bound or
+the prior is too tight, or that the data cannot identify it.
+
 !!! warning "Guard multiprocessing"
     `parallelize=True` uses multiprocessing, so the whole script must sit behind
     `if __name__ == '__main__':`, calling `freeze_support()` (from
@@ -107,7 +115,9 @@ no lunch, simply omit `kabs_L` / `beta_L`.
 ### Correlated priors (Gaussian copula)
 
 You can encode prior **correlations** between parameters via the `correlations`
-argument — pairwise `{(name_a, name_b): rho}` with `rho` in `[-1, 1]`:
+argument — pairwise `{(name_a, name_b): rho}` with `rho` in `[-1, 1]`. The resulting
+correlation matrix must be positive definite, otherwise `twin()` raises a
+`ValueError` before optimising:
 
 ```python
 correlations = {('SI_B', 'SI_D'): .53, ('SI_B', 'SI_L'): .46, ('SI_L', 'SI_D'): .46,
@@ -251,8 +261,11 @@ multi-day plot — is
 
 !!! warning "Use the same `u2ss` across the interval"
     Cutting at 04:00 keeps each day's B/L/D/S meal structure and the overnight
-    `SI_D` window inside a single segment. Keep the same steady-state basal `u2ss`
-    across the interval so the equilibrium is consistent from day to day.
+    `SI_D` window inside a single segment. The carry-over rescaling assumes one
+    steady-state basal `u2ss` for the whole interval, so the equilibrium is
+    consistent from day to day. Each `rbg_data.u2ss` is that day's mean basal: if
+    the days' values differ appreciably, pass one common `u2ss` (e.g. the mean
+    over the whole recording) to every day's model instead.
 
 ## What is returned and saved
 

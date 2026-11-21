@@ -15,6 +15,8 @@ works. The built-in models are compiled with Numba's `@jitclass` via the project
 declared up front in a `JITCLASS_SPEC` with explicit Numba types.
 
 ```python
+from numba import float64
+
 from py_replay_bg.environment import jitclass_
 
 JITCLASS_SPEC = [
@@ -62,7 +64,8 @@ How ReplayBG drives the model:
   `step(u[k], k)` and `output(k)` for `k = 1 … tsteps-1`. So every key of
   `unknown_parameters_prior` must be a model attribute with that exact name.
 - **Replay.** `replay()` calls `model.reset(model.theta0, g0, rbg_data.u[0])`
-  first (only if the model has `reset` and `theta0`), then runs the same loop,
+  first (only if the model has `reset` and `theta0`, and the data has at least one
+  non-missing glucose value), then runs the same loop,
   invoking the callbacks before each `step`. Store the constructor's `theta0` as
   `self.theta0`; `plot_twinning` also uses it when called without `theta`.
 
@@ -87,6 +90,12 @@ Missing keys in `x0` fall back to the steady state, except `G0`/`IG0`: they fall
 back to `g0` (on a cold start, i.e. empty `theta_prev`), then to `Gb`. This is
 what lets you estimate only a subset of parameters (the rest keep population
 values).
+
+`x0` is meant to be passed together with `theta_prev`: in the built-in models,
+without `theta_prev` the `X0`, `Isc10` and `Isc20` entries are ignored (insulin
+action starts at zero and the insulin compartments at basal). With it, the
+carried-over meal compartments are turned into a rate-of-appearance forcing and
+zeroed in the `x0` dict you passed.
 
 ## The data class contract
 

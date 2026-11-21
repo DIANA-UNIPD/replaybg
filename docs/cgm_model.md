@@ -125,7 +125,8 @@ If the segments are not contiguous, account for the gap with
 `continue_sensor`) seeds the RNG; later runs draw their noise from the RNG state
 the previous one left, so the whole chain is reproducible as long as nothing else
 uses `np.random` in between. Split this way, a chain of runs yields exactly the
-same measurements as one replay over the whole span.
+same measurements as one replay over the whole span, provided each segment's
+`tsteps` is a multiple of `sensor.ts` (sampling restarts at step 0 of every run).
 
 ## Writing a custom CGM error model
 

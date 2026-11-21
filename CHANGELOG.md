@@ -4,7 +4,18 @@ All notable changes to `py-replay-bg` are documented here. This project follows
 [PEP 440](https://peps.python.org/pep-0440/) versioning; pre-releases (e.g. `2.0.0b1`) are
 **not** installed by a plain `pip install` — pass `--pre` to opt in.
 
-## 2.0.0b3 — unreleased (beta)
+## 2.0.0b4 — 2026-11-21 (beta)
+
+- **Migration from 1.x**: new `py_replay_bg.utils.convert_legacy_twin` module, which
+  converts twins saved by `py_replay_bg` 1.x (`results/map/map_*.pkl`,
+  `results/mcmc/mcmc_*.pkl`) into 2.x `twin_*.pkl` files, from Python
+  (`convert_legacy_twin()`) or the command line
+  (`python -m py_replay_bg.utils.convert_legacy_twin`). Added
+  `tests/test_convert_legacy_twin.py`.
+- Documentation: the [migration guide](https://DIANA-UNIPD.github.io/replaybg/migration/)
+  is now written, and several pages were corrected against the code.
+
+## 2.0.0b3 — 2026-10-14 (beta)
 
 - **Top-n polish**: the twinner now polishes the `n_polish` best multi-start
   results with distinct objectives (default 8) and keeps the best polished one,

@@ -15,7 +15,7 @@ a beta pre-release, so opt into it explicitly with `--pre`:
 ```bash
 pip install --pre py-replay-bg
 # or pin an exact pre-release:
-pip install "py-replay-bg==2.0.0b3"
+pip install "py-replay-bg==2.0.0b4"
 ```
 
 Once `2.0.0` final ships it becomes the default; pin `py-replay-bg<2` to stay on

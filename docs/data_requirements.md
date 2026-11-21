@@ -58,7 +58,9 @@ considerations.
 The twinning procedure does **not** estimate the model's initial conditions.
 Instead, the insulin and meal state variables start at **steady state** (basal
 insulin, empty gut, no extra insulin action), and only plasma and interstitial
-glucose are seeded with the first observed CGM value. That assumption is valid
+glucose are seeded with the first observed CGM value (the recorded t=0 input row
+also seeds the model's input history, so delayed inputs at the very start see the
+real data). That assumption is valid
 only when the actions of exogenous insulin and carbohydrate intake are
 "exhausted" — i.e. when the starting point is reasonably distant from the last
 meal and insulin bolus, e.g. **~4 hours**.

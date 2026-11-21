@@ -112,8 +112,8 @@ Key methods:
 
 ## Callbacks
 
-A **callback** is a control policy invoked once per integration step, *before*
-the model steps, so it can inspect the simulation and modify the inputs the model
+A **callback** is a control policy invoked once per integration step (from
+`k = 1`; the recorded t=0 input row is applied as is), *before* the model steps, so it can inspect the simulation and modify the inputs the model
 is about to consume. Subclass `ReplayCallback`:
 
 - store **hyperparameters** in `__init__`;
@@ -152,7 +152,8 @@ class CapBolus(ReplayCallback):
 ### Built-in callbacks
 
 Two ready-made policies live in `py_replay_bg.callbacks`. Both convert their
-human units to model units with `rbg_data.body_weight`:
+human units to model units with `rbg_data.body_weight`. Their `*_min` arguments
+are counted in integration steps, i.e. minutes at the default `ts=1`:
 
 - **`CorrectionBolus(threshold=180, target=120, cf=40, lockout_min=60)`** — if
   `ctx.measurement > threshold` and the lockout has elapsed, add

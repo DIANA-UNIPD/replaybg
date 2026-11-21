@@ -40,7 +40,7 @@ pip install py-replay-bg
 ```bash
 pip install --pre py-replay-bg
 # or pin an exact pre-release:
-pip install "py-replay-bg==2.0.0b3"
+pip install "py-replay-bg==2.0.0b4"
 ```
 
 `pip` skips pre-releases by default, so plain installs stay on the stable 1.x line until
@@ -200,7 +200,9 @@ All example scripts and their sample `.parquet` data live in [`example/`](exampl
 
 The task-specific `twin_*.py` / `replay_*.py` pairs communicate through a pickle in
 `example/results/`: the twinning script saves `theta` + prepared data, and the replay script
-reloads it. `get_started.py` keeps everything in memory instead.
+reloads it. `get_started.py` keeps everything in memory instead. Run the `twin_*.py` /
+`replay_*.py` scripts from inside `example/` (`cd example && uv run python twin_multi_meal.py`):
+they read their data and write `results/` relative to the working directory.
 
 ## How it works
 
@@ -226,7 +228,7 @@ uv run mkdocs build      # static site into site/
 ```
 
 Sources live in [`docs/`](docs/); the site is deployed to GitHub Pages by
-[`.github/workflows/docs.yml`](.github/workflows/docs.yml) on every push to `main`.
+[`.github/workflows/docs.yml`](.github/workflows/docs.yml) on pushes to `main` that touch the docs, `mkdocs.yml` or the Python sources.
 
 ## Testing
 

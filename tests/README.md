@@ -20,9 +20,10 @@ uv run pytest -m "not slow"
 ```
 
 Configuration lives in `pyproject.toml` under `[tool.pytest.ini_options]`.
-Because the package modules live at the repo root (e.g. `from distributions
-import Normal`), `pythonpath = ["."]` is set there so imports resolve without an
-install step.
+The package uses a src layout (`src/py_replay_bg`) and is installed editable by
+`uv sync`, so tests import `from py_replay_bg.distributions import Normal`;
+test-local helpers (`conftest.py`, `dataclass_contract.py`) resolve via pytest's
+prepend import mode.
 
 ## Layout
 
@@ -88,11 +89,22 @@ install step.
   and sparse series correctly without disturbing the data limits. Renders on the
   `Agg` backend, so no display is needed.
 
-The Numba `@jitclass` model classes are not yet covered — they are the natural
-next tier to add.
+- `test_model_seeding.py` — `reset(theta0, g0, u0)` cold-start seeding on all
+  three models: `g0` seeds `G`/`IG`, is ignored with an explicit `x0` or on
+  carry-over segments, and `u0` is re-seeded on every reset.
+- `test_replay.py` — `replay()` seeds the model from the first observed glucose,
+  and `ReplayContext.t_hour` follows the current step.
+- `test_convert_legacy_twin.py` — conversion of `py_replay_bg` 1.x twins (MAP and
+  MCMC) to the 2.x format: name-by-name mapping, truncated meal delays, MCMC draw
+  selection, lenient loading of saved chains, `rbg_data` embedding, the
+  command-line interface, and a replay of the converted twin.
+
+The Numba `@jitclass` model classes are unit-tested directly only for `reset()`
+seeding; their dynamics are covered indirectly through the `slow` end-to-end
+twinning runs.
 
 ## Adding tests
 
-Add `test_*.py` files under `tests/`. Keep them fast and free of file/network
-I/O. Note the model classes are Numba `@jitclass` compiled, so the first test
+Add `test_*.py` files under `tests/`. Keep them fast and free of network
+I/O (file I/O is limited to the bundled `example/*.parquet` traces and `tmp_path`). Note the model classes are Numba `@jitclass` compiled, so the first test
 that touches them pays a one-time JIT compilation cost.
