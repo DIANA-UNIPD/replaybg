@@ -112,6 +112,8 @@ predicted glucose trace (np.ndarray)
 | `data/multi_meal_t1d_data.py` | Prepares multi-meal DataFrames → `rbg_data` consumed by model/twinner |
 | `data/single_meal_t1d_data.py` | Single-meal variant |
 | `distributions/` | Prior distributions (Normal, Gamma, LogNormal, Uniform) with `.evaluate()` and `.sample()` |
+| `proxies/` | Prior proxies passed to `twin(proxies=[...])`: generic `Proxy` base (`proxy.py`) and the T1D ones (`t1d_proxies.py`). The twinner only calls `proxy.penalty(model, rbg_data)` |
+| `configurations/` | Ready-made `twin()` arguments per blueprint (`recommended_multi_meal_t1d`) |
 | `environment/__init__.py` | `Environment` dataclass; also exports `jitclass_` decorator (enables/disables Numba JIT compilation) |
 | `utils/numba_dicts.py` | Helpers for converting plain Python dicts to Numba typed dicts (`to_typed_f32_dict`) |
 | `utils/plot_twinning_history.py` | Diagnostic plot of the optimisation history |

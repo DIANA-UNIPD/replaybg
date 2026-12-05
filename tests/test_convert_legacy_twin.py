@@ -53,12 +53,27 @@ def test_map_twin_maps_name_by_name(tmp_path):
     f = _write_map(tmp_path / "map_day_1.pkl", MULTI_MEAL_DRAWS)
     twin = convert_legacy_twin(f)
 
-    assert list(twin["theta"]) == list(MULTI_MEAL_DRAWS)
+    # The estimated parameters, then the 1.x default of ke (never estimated in
+    # 1.x), whose 2.x default differs
+    assert list(twin["theta"]) == [*MULTI_MEAL_DRAWS, "ke"]
+    assert twin["theta"]["ke"] == 0.127
     assert all(type(k) is str and type(v) is float for k, v in twin["theta"].items())
     for name, value in MULTI_MEAL_DRAWS.items():
         if not name.startswith("beta"):
             assert twin["theta"][name] == value
     assert twin["correlations"] is None and twin["history"] is None
+
+
+def test_parameters_whose_default_changed_keep_their_legacy_value(tmp_path):
+    """ka2 and ke default to other values in 2.x: a twin keeps what it was fitted with."""
+    draws = {k: v for k, v in MULTI_MEAL_DRAWS.items() if k != "ka2"}
+    twin = convert_legacy_twin(_write_map(tmp_path / "map_no_ka2.pkl", draws))
+    assert twin["theta"]["ka2"] == 0.014 and twin["theta"]["ke"] == 0.127
+
+    # An estimated value is never overwritten
+    draws = {**MULTI_MEAL_DRAWS, "ka2": 0.02}
+    twin = convert_legacy_twin(_write_map(tmp_path / "map_ka2.pkl", draws))
+    assert twin["theta"]["ka2"] == 0.02
     assert twin["u2ss"] == 0.25
     assert "rbg_data" not in twin
     assert twin["legacy"]["twinning_method"] == "map"
@@ -82,7 +97,7 @@ def test_extended_only_parameters_are_dropped(tmp_path):
     f = _write_map(tmp_path / "map_ext.pkl", {**MULTI_MEAL_DRAWS, "SI_B2": 1e-3, "kabs_B2": 0.01, "beta_B2": 3.0})
     theta = convert_legacy_twin(f)["theta"]
     assert not {"SI_B2", "kabs_B2", "beta_B2"} & set(theta)
-    assert list(theta) == list(MULTI_MEAL_DRAWS)
+    assert list(theta) == [*MULTI_MEAL_DRAWS, "ke"]
 
 
 def test_mcmc_draw_selection(tmp_path):

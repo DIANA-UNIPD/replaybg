@@ -16,6 +16,7 @@ This writes `results/twin_my_twin.pkl`, containing a dict with:
 
 - `theta` — the estimated parameters (the digital twin),
 - `correlations` — the prior correlations used (or `None`),
+- `proxies` — one report per prior proxy at the estimate (or `None`),
 - `history` — the optimisation history (when `log_history=True`, else `None`),
 - `rbg_data` — the prepared data object (so replay can reload it).
 

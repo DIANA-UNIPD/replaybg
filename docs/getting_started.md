@@ -15,7 +15,7 @@ a beta pre-release, so opt into it explicitly with `--pre`:
 ```bash
 pip install --pre py-replay-bg
 # or pin an exact pre-release:
-pip install "py-replay-bg==2.0.0b4"
+pip install "py-replay-bg==2.0.0b5"
 ```
 
 Once `2.0.0` final ships it becomes the default; pin `py-replay-bg<2` to stay on
@@ -144,6 +144,22 @@ theta = result['theta']   # the estimated parameters — this IS the digital twi
     `n_starts` is kept small here so the example finishes quickly — bump it up
     (e.g. 64) for real fits. See the [Twinning Procedure](twinning.md).
 
+!!! tip "Recommended configuration and prior proxies"
+    Instead of writing the priors by hand, you can start from the
+    [recommended configuration](twinning.md#recommended-configuration-multi-meal)
+    of the multi-meal blueprint, optionally with the literature-based
+    [prior proxies](twinning.md#prior-proxies) that keep the twin's response to a
+    pump suspension, to rescue carbohydrates and to an insulin bolus
+    physiologically plausible:
+
+    ```python
+    from py_replay_bg.configurations import recommended_multi_meal_t1d
+
+    config = recommended_multi_meal_t1d(meals={'B', 'L', 'D', 'S'}, proxies=True)
+    result = rbg.twin(rbg_data=rbg_data, model=model, **config,
+                      parallelize=True, n_jobs=-1)
+    ```
+
 ## Step 2: run replay simulations (`replay`)
 
 Rebuild the model with the estimated parameters (`theta0` must be a Numba typed
@@ -206,5 +222,5 @@ plot_replay(whatif, thresholds=[70, 180], mask_inputs=mask_inputs)
 - [The ReplayBG Object](replaybg_object.md) — the full `twin()` / `replay()` API.
 - [Choosing a Blueprint](blueprints/choosing.md) — pick the right model + data pair.
 - [Twinning Procedure](twinning.md) — single meal, multi meal, extended, and
-  multi-day intervals.
+  multi-day intervals; prior proxies and the recommended configuration.
 - [Replay](replay.md) — closed-loop control with callbacks and a CGM sensor.

@@ -40,7 +40,7 @@ pip install py-replay-bg
 ```bash
 pip install --pre py-replay-bg
 # or pin an exact pre-release:
-pip install "py-replay-bg==2.0.0b4"
+pip install "py-replay-bg==2.0.0b5"
 ```
 
 `pip` skips pre-releases by default, so plain installs stay on the stable 1.x line until
@@ -146,6 +146,19 @@ result = rbg.twin(rbg_data=rbg_data, model=model,
 theta = result['theta']   # the estimated parameters — this IS the digital twin
 ```
 
+Instead of writing the priors by hand, you can start from the **recommended configuration** of
+the multi-meal model (which parameters to estimate, their priors and correlations, 512 starts
+with 8 polished), optionally with the literature-based **prior proxies** that keep the twin's
+response to a pump suspension, to rescue carbohydrates and to an insulin bolus physiologically
+plausible:
+
+```python
+from py_replay_bg.configurations import recommended_multi_meal_t1d
+
+config = recommended_multi_meal_t1d(meals={'B', 'L', 'D', 'S'}, proxies=True)
+result = rbg.twin(rbg_data=rbg_data, model=model, **config, parallelize=True, n_jobs=-1)
+```
+
 ### Step 2 — Run replay simulations (`replay`)
 
 Rebuild the model with the estimated parameters (`theta0` must be a Numba typed dict, so pass it
@@ -194,6 +207,7 @@ All example scripts and their sample `.parquet` data live in [`example/`](exampl
 | [`get_started.py`](example/get_started.py) | **Start here** — one-file twin → replay → counterfactual (multi-meal) |
 | [`twin_single_meal.py`](example/twin_single_meal.py) / [`replay_single_meal.py`](example/replay_single_meal.py) | Simplest variant: single-meal twinning, then replay from the saved fit |
 | [`twin_multi_meal.py`](example/twin_multi_meal.py) / [`replay_multi_meal.py`](example/replay_multi_meal.py) | Multi-meal model with time-of-day insulin sensitivity |
+| [`twin_multi_meal_recommended.py`](example/twin_multi_meal_recommended.py) | Multi-meal twinning with the recommended configuration and the prior proxies |
 | [`twin_multi_meal_intervals.py`](example/twin_multi_meal_intervals.py) / [`replay_multi_meal_intervals.py`](example/replay_multi_meal_intervals.py) | Multi-day recordings twinned day-by-day with carried-over state (x0 chaining), then replayed with one continuous CGM sensor across the days |
 | [`twin_multi_meal_extended.py`](example/twin_multi_meal_extended.py) / [`replay_multi_meal_extended.py`](example/replay_multi_meal_extended.py) | Two-day extended model with second-day meal labels |
 | [`replay_with_callbacks.py`](example/replay_with_callbacks.py) | Closed-loop replay: correction-bolus & hypo-treatment policies on a noisy CGM sensor |

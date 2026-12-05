@@ -112,9 +112,9 @@ Every other parameter keeps its default, set in the model's `reset`
 
 | Parameter | Default | Parameter | Default |
 |-----------|---------|-----------|---------|
-| `f` | 0.9 | `ka2` | 0.014 |
+| `f` | 0.9 | `ka2` | 0.0137 |
 | `VG` | 1.45 | `kd` | 0.026 |
-| `VI` | 0.135 | `ke` | 0.127 |
+| `VI` | 0.135 | `ke` | 0.1248 |
 | `alpha` | 7 | `tau` | 8 |
 | `SI` | 10.35e-4 / `VG` | `kabs` | 0.012 |
 | `SG` | 2.5e-2 | `kempt` | 0.18 |

@@ -110,6 +110,19 @@ def _top_distinct(results, n, fun_tol=1e-6):
             selected.append(int(i))
     return selected
 
+def _proxy_report(proxy, model, rbg_data):
+    """Describes a prior proxy at the model's current parameters.
+
+    Uses the proxy's own ``report(model, rbg_data)`` when it has one (see
+    :class:`~py_replay_bg.proxies.proxy.Proxy`); otherwise falls back to its
+    name and penalty, the only thing the twinner requires of a proxy.
+    """
+    if hasattr(proxy, 'report'):
+        return proxy.report(model, rbg_data)
+    return {'name': getattr(proxy, 'name', type(proxy).__name__),
+            'penalty': float(proxy.penalty(model, rbg_data))}
+
+
 def _ordinal(n):
     """Returns ``n`` as an English ordinal (1st, 2nd, 3rd, 4th, ..., 11th, ...)."""
     suffix = 'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')
@@ -146,10 +159,13 @@ class Twinner():
         The recorded optimisation history (only present when ``log_history`` is
         ``True``), with keys ``theta``, ``log_prior``, ``log_likelihood`` and
         ``log_posterior``.
+    proxies : list or None
+        The prior proxies of the current :meth:`twin` run (set by
+        :meth:`twin`). Their penalties are subtracted from the log prior.
 
     Methods
     -------
-    twin(model, rbg_data, unknown_parameters_prior, correlations=None):
+    twin(model, rbg_data, unknown_parameters_prior, correlations=None, proxies=None):
         Runs the multi-start MAP estimation and returns the best parameters.
     """
 
@@ -204,6 +220,9 @@ class Twinner():
         self.polish = polish
         self.n_polish = n_polish
 
+        # The prior proxies of the current run, set by twin()
+        self.proxies = None
+
         self.log_history = log_history
         if self.log_history:
             self.history = dict()
@@ -212,7 +231,8 @@ class Twinner():
             self.history['log_likelihood'] = []
             self.history['log_posterior'] = []
 
-    def twin(self, model : Any, rbg_data, unknown_parameters_prior, correlations=None) -> dict:
+    def twin(self, model : Any, rbg_data, unknown_parameters_prior, correlations=None,
+             proxies=None) -> dict:
         """Runs the multi-start MAP estimation for a model.
 
         Builds ``n_starts`` initial guesses by sampling the parameter priors,
@@ -239,14 +259,26 @@ class Twinner():
             ``{(name_a, name_b): rho}``. When given, the joint prior is a
             Gaussian copula over the named parameters (marginals unchanged); when
             ``None`` the parameters are treated as independent.
+        proxies : list or None, optional, default : None
+            Prior proxies: objects with a ``penalty(model, rbg_data)`` method
+            that returns a non-negative number in log-posterior units. At
+            every evaluation, after ``model.reset`` has set the candidate
+            parameters, the penalties are summed and subtracted from the log
+            prior. The twinner knows nothing else about them, so they can
+            encode any model-specific knowledge (see
+            :class:`~py_replay_bg.proxies.proxy.Proxy`). When ``None`` or
+            empty the objective is unchanged.
 
         Returns
         -------
         dict
             A dictionary with keys ``fun`` (the best negative log-posterior
-            value) and ``x`` (the best-fit parameter vector, rounded and clipped
-            to the bounds).
+            value), ``x`` (the best-fit parameter vector, rounded and clipped
+            to the bounds) and ``proxies`` (one report per proxy evaluated at
+            the best-fit parameters, or ``None`` without proxies).
         """
+
+        self.proxies = list(proxies) if proxies else None
 
         # Build the (validated) Gaussian-copula correlation structure once, up
         # front, so any error surfaces before the optimisation starts.
@@ -280,6 +312,15 @@ class Twinner():
                 pairs = ", ".join(f'{a}~{b}: {rho:g}'
                                   for (a, b), rho in correlations.items())
                 print(f'  correlations    : {pairs}')
+            if self.proxies:
+                names = ", ".join(getattr(p, 'name', type(p).__name__) for p in self.proxies)
+                print(f'  proxies ({len(self.proxies)})     : {names}')
+
+        # Evaluate the objective once before forking, so that the workers inherit
+        # whatever the proxies compile on first use instead of compiling it each
+        if self.proxies and self.parallelize:
+            self._log_posterior(start_guesses[0][1], model, rbg_data, unknown_parameters_prior,
+                                correlation_structure)
 
         t0 = time.perf_counter()
 
@@ -393,10 +434,27 @@ class Twinner():
                 suffix = f'   [{", ".join(flags)}]' if flags else ''
                 print(f'  {k:<14} = {x:.4g}   (bounds: {lo:g}..{hi:g}){suffix}')
 
+        # Report every proxy at the best-fit parameters. The evaluation resets
+        # the model to the estimate first (the workers never touched this copy).
+        proxy_report = None
+        if self.proxies:
+            self._log_posterior(clipped_x, model, rbg_data, unknown_parameters_prior, correlation_structure)
+            proxy_report = [_proxy_report(p, model, rbg_data) for p in self.proxies]
+            if self.verbose:
+                print('--- Prior proxies at the best fit ---')
+                for r in proxy_report:
+                    line = f"  {r['name']:<14}"
+                    if 'value' in r:
+                        line += f" = {r['value']:.4g} {r.get('unit', '')}".rstrip()
+                    if 'pass_band' in r:
+                        line += f"   (pass {r['pass_band'][0]}..{r['pass_band'][1]})"
+                    print(line + f"   penalty {r['penalty']:.3g}")
+
         # Return the best result
         ret = dict()
         ret['fun'] = best.fun
         ret['x'] = clipped_x
+        ret['proxies'] = proxy_report
         return ret
 
     def _polish(self, best, model, rbg_data, unknown_parameters_prior,
@@ -628,7 +686,8 @@ class Twinner():
         also re-seeds the cold-start glucose and the t=0 input row from
         ``rbg_data`` (see ``Model.reset``), since ``reset`` clears them each call.
         Bounds are enforced by the prior, which returns ``-inf`` outside
-        ``[min, max]``.
+        ``[min, max]``. The penalties of the run's ``proxies`` are subtracted
+        from the log prior.
 
         Parameters
         ----------
@@ -669,6 +728,12 @@ class Twinner():
         lp = self._log_prior(model, unknown_parameters_prior, correlation_structure)
         if lp == -np.inf or np.isnan(lp):
             return -np.inf, -np.inf, -np.inf
+        # Subtract the prior proxies' penalties (the model holds the candidate parameters)
+        if self.proxies:
+            for proxy in self.proxies:
+                lp -= proxy.penalty(model, rbg_data)
+            if lp == -np.inf or np.isnan(lp):
+                return -np.inf, -np.inf, -np.inf
         # Calculate log-likelihood
         ll = self._log_likelihood(model, rbg_data)
         if ll == -np.inf or np.isnan(ll):

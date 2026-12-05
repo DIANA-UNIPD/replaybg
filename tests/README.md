@@ -54,6 +54,16 @@ prepend import mode.
   `example/patient_info.parquet`) — checking the return contract,
   rounding/clipping, determinism and recovery of a known `SI` from noise-free
   synthetic data.
+- `test_proxies.py` — prior proxies: the band penalty and the generic `Proxy`
+  base; the twinner hook (`proxies`) driven with a toy
+  model, which is what keeps the twinner model-agnostic; and the T1D proxies
+  (`SuspensionRise`, `HypotreatmentRise`, `InsulinTLate50`) pinned to ReplayBG's
+  own replay of the scenario each stands for, on all three models. The proxies
+  re-implement the models' integration steps, so these fail if a model's
+  equations change.
+- `test_configurations.py` — `recommended_multi_meal_t1d`: estimated
+  parameters, the model defaults of the ones it leaves out, meal-dependent `kabs`, valid correlations, the changes made by
+  `proxies=True`, and that every name exists on the model and in `twin()`.
 - `test_single_meal_model.py` — end-to-end twinning **replicability** for the
   single-meal model: fits the full 10-parameter prior over
   `example/data_two_day_extended.parquet` sliced to 04:00 of the second day

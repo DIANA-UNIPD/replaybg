@@ -267,9 +267,9 @@ class SingleMealT1DModel:
         self.r2 = theta0["r2"] if "r2" in theta0 else np.float64(0.8124)
 
         # --- Insulin pharmacokinetics ---
-        self.ka2 = theta0["ka2"] if "ka2" in theta0 else np.float64(0.014)
+        self.ka2 = theta0["ka2"] if "ka2" in theta0 else np.float64(0.0137)
         self.kd = theta0["kd"] if "kd" in theta0 else np.float64(0.026)
-        self.ke = theta0["ke"] if "ke" in theta0 else np.float64(0.127)
+        self.ke = theta0["ke"] if "ke" in theta0 else np.float64(0.1248)
         # tau: integer delay (minutes) applied to the subcutaneous insulin input
         self.tau = np.int16(theta0["tau"]) if "tau" in theta0 else np.int16(8)
 

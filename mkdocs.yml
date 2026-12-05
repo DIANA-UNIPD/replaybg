@@ -109,6 +109,8 @@ nav:
       - Model: api/model.md
       - Twinner: api/twinner.md
       - Distributions: api/distributions.md
+      - Proxies: api/proxies.md
+      - Configurations: api/configurations.md
       - Callbacks: api/callbacks.md
       - Sensors: api/sensors.md
       - Environment: api/environment.md

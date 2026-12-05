@@ -1048,7 +1048,7 @@ wheels = [
 
 [[package]]
 name = "py-replay-bg"
-version = "2.0.0b4"
+version = "2.0.0b5"
 source = { editable = "." }
 dependencies = [
     { name = "matplotlib" },

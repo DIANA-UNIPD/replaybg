@@ -4,6 +4,36 @@ All notable changes to `py-replay-bg` are documented here. This project follows
 [PEP 440](https://peps.python.org/pep-0440/) versioning; pre-releases (e.g. `2.0.0b1`) are
 **not** installed by a plain `pip install` — pass `--pre` to opt in.
 
+## 2.0.0b5 — 2026-12-05 (beta)
+
+- **Prior proxies**: `ReplayBG.twin()` and `Twinner.twin()` take a new optional
+  `proxies` list. A proxy is any object with a `penalty(model, rbg_data)` method;
+  the penalties are subtracted from the log prior at every evaluation, so the
+  prior can constrain how the model responds and not only single parameters.
+  The twinner stays model-agnostic. New `py_replay_bg.proxies` package: the
+  generic `Proxy` base (pass band, warn band, quadratic-then-linear penalty) and
+  three literature-based proxies for the T1D models, `SuspensionRise`,
+  `HypotreatmentRise` and `InsulinTLate50`, with the prior bounds that go with
+  them (`SG_MIN`, `GB_MAX`, `KD_MIN`). `twin()` returns a `proxies` entry with
+  one report per proxy at the estimate.
+- **Changed model defaults**: in the three T1D models, `ka2` defaults to 0.0137
+  (was 0.014) and `ke` to 0.1248 (was 0.127), the medians of their priors.
+  Twinning and replay change wherever these parameters are not set explicitly.
+  In particular, a twin saved by an earlier 2.x version, whose `theta` holds
+  only the estimated parameters, replays differently unless the old values are
+  added to `theta` (`{'ka2': 0.014, 'ke': 0.127}` for the ones it did not
+  estimate). `convert_legacy_twin` does this for 1.x twins. The golden values of
+  the `slow` twinning tests were regenerated.
+- **Recommended configuration**: new
+  `py_replay_bg.configurations.recommended_multi_meal_t1d(meals, proxies)`,
+  which returns the `twin()` arguments recommended for the multi-meal blueprint
+  (12 estimated parameters, `ka2`, `ke` and `p2` at the model defaults, seven
+  prior correlations, 512 starts with 8 polished), optionally with the
+  prior proxies. Its priors are bounded as in the evaluation of the proxies,
+  with `f` in [0.3, 1.5] and `kd` in [0, 0.5]. New `example/twin_multi_meal_recommended.py`.
+- Without `proxies` the twinning objective is unchanged.
+- Added `tests/test_proxies.py` and `tests/test_configurations.py`.
+
 ## 2.0.0b4 — 2026-11-21 (beta)
 
 - **Migration from 1.x**: new `py_replay_bg.utils.convert_legacy_twin` module, which

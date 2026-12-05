@@ -63,6 +63,7 @@ class ReplayBG:
              model: object = None,
              unknown_parameters_prior: Dict = None,
              correlations: Dict = None,
+             proxies: list | None = None,
              n_starts: int = 64,
              n_polish: int = 8,
              parallelize: bool = False, n_jobs: int | None = None,
@@ -75,8 +76,8 @@ class ReplayBG:
         via MAP estimation (multi-start Powell optimisation), delegating the work
         to a :class:`~twinner.twinner.Twinner`.
 
-        If ``path`` is provided, the twinning results (``theta``,
-        ``correlations``, ``history`` and ``rbg_data``) are pickled to
+        If ``path`` is provided, the twinning results (the returned dictionary
+        plus ``rbg_data``) are pickled to
         ``<path>/twin_<save_name>.pkl``. When ``save_name`` is omitted it
         defaults to ``twin_YYYY_mm_dd.pkl``.
 
@@ -102,6 +103,12 @@ class ReplayBG:
             dependence structure is added. Correlated parameters must use a
             distribution that provides a ``cdf`` method. When ``None`` the
             parameters are treated as independent (the previous behaviour).
+        proxies : list or None, optional, default : None
+            Prior proxies: objects with a ``penalty(model, rbg_data)`` method
+            whose non-negative result (log-posterior units) is subtracted from
+            the log prior at every evaluation. They let the prior constrain how
+            the model *responds*, not only single parameters; see
+            :mod:`py_replay_bg.proxies`.
         n_starts : int, optional, default : 64
             An integer that specifies the number of multi-start optimisations.
         n_polish : int, optional, default : 8
@@ -132,8 +139,9 @@ class ReplayBG:
         dict
             A dictionary with keys ``theta`` (the estimated parameters as a
             name->value mapping), ``correlations`` (the prior correlations used,
-            or ``None``) and ``history`` (the optimisation history when
-            ``log_history`` is ``True``, otherwise ``None``).
+            or ``None``), ``proxies`` (one report per prior proxy at the
+            estimate, or ``None``) and ``history`` (the optimisation history
+            when ``log_history`` is ``True``, otherwise ``None``).
         """
         # TODO: validate the inputs
 
@@ -145,11 +153,13 @@ class ReplayBG:
         theta_estimated = twinner.twin(model=model,
                                        rbg_data=rbg_data,
                                        unknown_parameters_prior=unknown_parameters_prior,
-                                       correlations=correlations)
+                                       correlations=correlations,
+                                       proxies=proxies)
 
         ret = {
             'theta': dict(zip(unknown_parameters_prior.keys(), theta_estimated['x'])),
             'correlations': correlations,
+            'proxies': theta_estimated.get('proxies'),
             'history': twinner.history if log_history else None,
         }
 

@@ -110,6 +110,13 @@ steady state (only glucose is seeded from the first CGM value), so pick a starti
 point far from the last recorded insulin/meal input. See
 [Choosing Data for Twinning](../data_requirements.md).
 
+## Recommended configuration
+
+Which parameters to estimate, with which priors and correlations and how many
+starts is packaged as
+[`recommended_multi_meal_t1d`](../twinning.md#recommended-configuration-multi-meal),
+optionally with the literature-based [prior proxies](../twinning.md#prior-proxies).
+
 ## Example
 
 A complete multi-meal twinning example lives in

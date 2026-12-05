@@ -344,7 +344,8 @@ def test_twin_recovers_known_parameter(sm_setup):
         model, rbg_data, prior
     )
 
-    assert set(result) == {"fun", "x"}
+    assert set(result) == {"fun", "x", "proxies"}
+    assert result["proxies"] is None  # no proxies were passed
     assert result["x"].shape == (1,)
     assert np.isfinite(result["fun"])
     assert result["x"][0] == pytest.approx(true_si, rel=0.1)

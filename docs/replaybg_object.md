@@ -54,6 +54,7 @@ rbg.twin(
     model: object = None,
     unknown_parameters_prior: dict = None,
     correlations: dict = None,
+    proxies: list | None = None,
     n_starts: int = 64,
     n_polish: int = 8,
     parallelize: bool = False,
@@ -70,6 +71,7 @@ rbg.twin(
 | `model` | A model instance implementing the [model interface contract](blueprints/custom.md) (`reset`, `step`, `output`). |
 | `unknown_parameters_prior` | Dict defining which parameters to estimate and their priors/bounds. See [Twinning](twinning.md#the-unknown_parameters_prior-dict). |
 | `correlations` | Optional pairwise prior correlations `{(name_a, name_b): rho}` (Gaussian copula). `None` ⇒ independent. |
+| `proxies` | Optional list of [prior proxies](twinning.md#prior-proxies), whose penalties are subtracted from the log prior. |
 | `n_starts` | Number of multi-start optimisations (default `64`). |
 | `n_polish` | Number of best distinct starts refined with a tight-tolerance polish; the best polished result is kept (default `8`). Parallelised over `n_jobs` when `parallelize=True`. |
 | `parallelize` | Whether to run the multi-start optimisation and the polish in parallel (multiprocessing; default `False`). Requires the `if __name__ == '__main__':` guard. |
@@ -83,6 +85,8 @@ rbg.twin(
 - `theta` — the estimated parameters as a `{name: value}` mapping (this is the
   digital twin),
 - `correlations` — the prior correlations used (or `None`),
+- `proxies` — one report per [prior proxy](twinning.md#prior-proxies) at the
+  estimate (its value, bands and penalty), or `None` without proxies,
 - `history` — when `log_history=True`, a dict of per-evaluation lists with keys
   `theta`, `log_prior`, `log_likelihood` and `log_posterior` (multi-start and
   polish evaluations), else `None`.

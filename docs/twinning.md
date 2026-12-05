@@ -66,6 +66,7 @@ result = rbg.twin(
     model=model,
     unknown_parameters_prior=unknown_parameters_prior,
     correlations=None,
+    proxies=None,
     n_starts=64,
     n_polish=8,
     parallelize=True, n_jobs=-1,   # default: parallelize=False, n_jobs=None (all CPUs)
@@ -77,11 +78,12 @@ theta = result['theta']   # {name: value} — the digital twin
 
 With `verbose=True` (the default) the twinner prints a run header (number of
 starts, sequential/parallel mode, polish setting, the parameters being estimated
-and any correlations), then a **twinning summary** — elapsed time, failed starts,
+and any correlations and proxies), then a **twinning summary** — elapsed time, failed starts,
 and the objective of the raw starts, of the polished candidates and of the final
 result — and finally the **best-fit parameters**, flagging any that sits `at min
 bound` / `at max bound`. A parameter stuck at a bound usually means the bound or
-the prior is too tight, or that the data cannot identify it.
+the prior is too tight, or that the data cannot identify it. With proxies, a
+last block reports each of them at the best fit.
 
 !!! warning "Guard multiprocessing"
     `parallelize=True` uses multiprocessing, so the whole script must sit behind
@@ -130,6 +132,126 @@ marginals stay exactly as declared, and only the dependence structure is added.
 Every prior must provide a `cdf` method (it is used for the truncation
 correction and for the copula; all built-in distributions qualify). Passing `None` treats parameters as independent. See
 `docs/gaussian_copula_priors.pdf` in the repo for the math.
+
+### Prior proxies
+
+A marginal prior constrains one parameter at a time. A **prior proxy** constrains
+how the model *responds*: it is a quantity $m_j(\boldsymbol{\theta})$, obtained by
+a short simulation of the model, for which it is known how the real system
+behaves. A twin whose response falls outside the known range is penalised in the
+prior:
+
+$$
+\log p(\boldsymbol{\theta}) = \log p_0(\boldsymbol{\theta}) - \sum_j \varphi_j(\boldsymbol{\theta})
+$$
+
+Each proxy has a **pass band** $[p^{lo}, p^{hi}]$ and a wider **warn band**
+$[w^{lo}, w^{hi}]$. With $q_j$ the distance of $m_j$ past the violated pass edge,
+in units of the gap between the pass and the warn edge, the penalty is
+
+$$
+\varphi_j = \begin{cases}
+0 & q_j \le 0 \\
+\Lambda\, q_j^2 & 0 < q_j \le 1 \\
+\Lambda\,(1 + \kappa\,(q_j - 1)) & q_j > 1
+\end{cases}
+$$
+
+with $\Lambda = 115$ and $\kappa = 10$ by default. The penalty is zero inside the
+pass band, so a twin that already responds like a real person stays where the
+data put it. At the warn edge it equals $\Lambda$, about the log-likelihood lost
+with one more percentage point of relative fit error on a day fitted at 10 %.
+
+Proxies are passed as a list, like callbacks in [replay](replay.md):
+
+```python
+from py_replay_bg.proxies import SuspensionRise, HypotreatmentRise, InsulinTLate50
+
+proxies = [SuspensionRise(si='SI_B'), SuspensionRise(si='SI_L'), SuspensionRise(si='SI_D'),
+           HypotreatmentRise(), InsulinTLate50()]
+result = rbg.twin(..., proxies=proxies)
+result['proxies']   # one report per proxy at the estimate: value, bands, penalty
+```
+
+The twinner is model-agnostic here too: it only calls
+`proxy.penalty(model, rbg_data)` after `model.reset` has set the candidate
+parameters, and subtracts the result from the log prior (so `log_prior` in the
+optimisation history includes the penalties). The proxies shipped with ReplayBG
+are for its T1D models:
+
+| Proxy | Quantity | Pass band | Warn band |
+|-------|----------|-----------|-----------|
+| `SuspensionRise(si=...)` | Rise of glucose 6 h after basal insulin is stopped, from the basal steady state with no meals, with the insulin sensitivity held at the parameter `si`. One proxy per sensitivity window. | 45–240 mg/dL | 0–290 mg/dL |
+| `HypotreatmentRise()` | Rise of glucose 30 min after 15 g of rescue carbohydrate with insulin at basal, through `kempt` and `kabs_H`. Reads `rbg_data.body_weight`. | 25–90 mg/dL | 10–150 mg/dL |
+| `InsulinTLate50()` | Minutes from a bolus to when plasma insulin is back to half its peak. | 75–398 min | 50–604 min |
+
+They are computed with the model's own integration steps and cost microseconds
+per evaluation. `SuspensionRise` and `InsulinTLate50` apply to all three built-in
+models (`si='SI'` for single meal, add `si='SI_B2'` for the extended one);
+`HypotreatmentRise` needs the hypo-treatment channel of the multi-meal models.
+
+!!! important "Bounds that go with the proxies"
+    The proxies were designed together with three tighter prior bounds, exported
+    as constants: `SG_MIN = 0.002` (otherwise the suspension band is met by
+    removing the damping of glucose instead of raising insulin sensitivity),
+    `GB_MAX = 185` and `KD_MIN = 0.004`. Set them as `min` / `max` in
+    `unknown_parameters_prior`. Also estimate `kabs_H` when using
+    `HypotreatmentRise`, even on data with no logged hypo-treatment.
+
+To write a proxy for your own model, subclass
+[`Proxy`](api/proxies.md) and override `value(model, rbg_data)`:
+
+```python
+from py_replay_bg.proxies import Proxy
+
+class MyResponse(Proxy):
+    def value(self, model, rbg_data):
+        return ...   # a cheap function of the model's current parameters
+
+proxy = MyResponse(pass_band=(10, 50), warn_band=(0, 80), unit='mg/dL')
+```
+
+### Recommended configuration (multi meal)
+
+For the multi-meal blueprint, `recommended_multi_meal_t1d` returns the
+recommended configuration as a plain dict of `twin()` arguments. Which parameters
+to estimate, the prior correlations and the search settings follow the
+identifiability analysis of the model; the priors and bounds are the ones the
+prior proxies were evaluated with:
+
+```python
+from py_replay_bg.configurations import recommended_multi_meal_t1d
+
+config = recommended_multi_meal_t1d(meals={'B', 'L', 'D', 'S'}, proxies=False)
+result = rbg.twin(rbg_data=rbg_data, model=model, **config, parallelize=True)
+```
+
+| Element | Recommended |
+|---------|-------------|
+| Estimated | `Gb`, `SG`, `f`, `SI_B`, `SI_L`, `SI_D`, one `kabs` per meal type in `meals`, `kempt`, `kd` (12 with four meal types) |
+| Not estimated | `ka2`, `ke`, `p2` at the model defaults (for `ka2` and `ke`, the medians of their priors); meal delays at 0 |
+| Prior correlations | seven pairs: the three `SI`–`SI`, the three `Gb`–`SI` and `SG`–`f` |
+| Search | 512 starts, the 8 best distinct ones polished |
+
+The priors and bounds it sets are:
+
+| Parameter | Prior | Bounds | With `proxies=True` |
+|-----------|-------|--------|---------------------|
+| `Gb` | `Normal(119.13, 12)` | `[70, 200]` | `[70, 185]` |
+| `SG` | `LogNormal(-3.8, 0.44)` | `[0, 0.1]` | `[0.002, 0.1]` |
+| `f` | `Normal(0.9, 0.1)` | `[0.3, 1.5]` | |
+| `kd` | `LogNormal(-3.509, 0.6187)` | `[0, 0.5]` | `[0.004, 0.5]` |
+| `kempt` | `LogNormal(-1.9646, 0.7069)` | `[0, 0.75]` | |
+| `SI_B`, `SI_L`, `SI_D` | `Gamma(3.3, 2000)` | `[0, 0.01]` | |
+| `kabs_*` | `LogNormal(-3.0, 1.26)` | `[0, 0.5]` | |
+
+`meals` lists the meal labels present in the data (`B`, `L`, `D`, `S`, `H`): a
+`kabs` is estimated only for those. With `proxies=True` the dict also carries the
+five proxies above, the three tightened bounds, and `kabs_H`. Since it is a
+plain dict you can change any entry before the call, e.g.
+`config['n_starts'] = 64` for a quicker but less reliable search. A complete
+script is
+[`example/twin_multi_meal_recommended.py`](https://github.com/DIANA-UNIPD/replaybg/blob/main/example/twin_multi_meal_recommended.py).
 
 ## Twinning single portions of data
 
@@ -269,12 +391,14 @@ multi-day plot — is
 
 ## What is returned and saved
 
-`twin()` returns `{'theta', 'correlations', 'history'}`. With `log_history=True`,
+`twin()` returns `{'theta', 'correlations', 'proxies', 'history'}`. `proxies` is
+`None` without proxies, otherwise one report per proxy at the estimate. With
+`log_history=True`,
 `history` is a dict of per-evaluation lists with keys `theta`, `log_prior`,
 `log_likelihood` and `log_posterior`, covering both the multi-start and the polish
 evaluations (merged from the worker processes in parallel mode); otherwise it is
 `None`. When `path` is given, it
-pickles `{theta, correlations, history, rbg_data}` to
+pickles the returned dict plus `rbg_data` to
 `<path>/twin_<save_name>.pkl`. See [Saving Results](saving_results.md), and
 [Analyzing Results](analyzing_results.md) for folding the AGATA fit metrics back
 into the saved file.

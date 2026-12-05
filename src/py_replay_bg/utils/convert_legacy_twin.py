@@ -106,6 +106,10 @@ def load_legacy_twin(legacy_file: str) -> dict:
     return legacy
 
 
+# Defaults of the 1.x models that differ from the 2.x ones (0.0137 and 0.1248)
+_LEGACY_DEFAULTS = {"ka2": 0.014, "ke": 0.127}
+
+
 def _theta_from_draws(draws: dict, mcmc_draw) -> tuple[dict, str]:
     """Reduces 1.x ``draws`` to a single 2.x ``theta`` and reports the twinning method."""
     is_mcmc = any(isinstance(v, dict) for v in draws.values())
@@ -185,9 +189,11 @@ def convert_legacy_twin(legacy_file: str,
                         ) -> dict:
     """Converts a ``py_replay_bg`` 1.x twin into a ReplayBG 2.x twin.
 
-    The 1.x and 2.x models share the same equations, parameter names, units and
-    default values for the parameters that were not estimated, so the conversion
-    is a name-by-name copy of the estimated parameters into ``theta``. Two things
+    The 1.x and 2.x models share the same equations, parameter names and units,
+    so the conversion is a name-by-name copy of the estimated parameters into
+    ``theta``. The defaults of ``ka2`` and ``ke`` differ between the two lines,
+    so their 1.x values are added to ``theta`` when 1.x did not estimate them:
+    the converted twin keeps the values it was identified with. Two more things
     are adjusted: the meal delays (``beta``, ``beta_B``, ...) are truncated to
     integer minutes, which is what both lines do when simulating, and the
     second-day parameters of the 1.x "extended" twinning (``SI_B2``, ...) are
@@ -261,6 +267,10 @@ def convert_legacy_twin(legacy_file: str,
         blueprint = _infer_blueprint(theta)
     elif blueprint not in ("single-meal", "multi-meal"):
         raise ValueError(f"blueprint must be 'single-meal' or 'multi-meal', got {blueprint!r}.")
+
+    # Keep the 1.x value of the parameters whose default changed in 2.x
+    for name, value in _LEGACY_DEFAULTS.items():
+        theta.setdefault(name, value)
 
     ret = {
         "theta": theta,

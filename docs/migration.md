@@ -20,7 +20,8 @@ saved](#converting-your-saved-twins) so you do not have to twin again.
 - **The physiological models.** The single-meal and multi-meal models have the
   same equations, the same integration scheme (Backward Euler, 1-minute step),
   the same parameter names and units, and the same default values for the
-  parameters that are not estimated.
+  parameters that are not estimated, except `ka2` (0.0137, was 0.014) and `ke`
+  (0.1248, was 0.127), now at the medians of their priors.
 - **The data format.** The DataFrame columns (`t`, `glucose`, `cho`, `bolus`,
   `basal`, `bolus_label`, `cho_label`) and their units are unchanged. See
   [Choosing Data for Twinning](data_requirements.md).
@@ -357,7 +358,10 @@ model = MultiMealT1DModel(u2ss=twin['u2ss'], tsteps=rbg_data.tsteps,
 Details of the conversion:
 
 - **Parameters that 1.x did not estimate** are absent from `theta`, so the 2.x
-  model uses its defaults for them, which are the 1.x population values.
+  model uses its defaults for them, which are the 1.x population values. The
+  exceptions are `ka2` and `ke`, whose defaults changed: their 1.x values (0.014
+  and 0.127) are written into `theta` when 1.x did not estimate them, so the
+  converted twin keeps the values it was identified with.
 - **Meal delays** (`beta`, `beta_B`, ...) are truncated to integer minutes. Both
   1.x and 2.x truncate them when simulating, so this only makes the stored value
   the one actually used.

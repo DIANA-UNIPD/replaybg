@@ -143,7 +143,9 @@ result = rbg.twin(rbg_data=rbg_data, model=model,
 ```
 
 The twinner is model-agnostic: it only calls `reset`, `step` and `output`, and
-reads back the parameters named in your priors. As long as your two classes honor the contracts
+reads back the parameters named in your priors. The optional
+[prior proxies](../twinning.md#prior-proxies) are objects you write against your
+own model. As long as your two classes honor the contracts
 above, everything downstream — twinning, replay, [callbacks](../replay.md),
 [sensors](../cgm_model.md), [plotting](../plotting.md) and
 [analysis](../analyzing_results.md) — works unchanged.
